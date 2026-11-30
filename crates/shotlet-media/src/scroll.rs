@@ -314,6 +314,7 @@ impl Roll {
 
     /// ShareX keeps the last good scroll distance when this frame will not match,
     /// so one dirty step does not end the capture.
+    #[cfg(test)]
     fn carry_down(&mut self, frame: RgbaImage) -> bool {
         let rows = self.last_down;
         if rows < 2 || self.full() || self.direction < 0 || frames_stable(&self.previous, &frame) || !content_shifted(&self.previous, &frame) {
@@ -377,6 +378,7 @@ struct ShiftHit {
     cost: i64,
 }
 
+#[cfg(test)]
 enum Align {
     Hit(bool, u32),
     Reverse,
@@ -452,6 +454,7 @@ fn locate(prev: &RgbaImage, next: &RgbaImage, direction: i8) -> Locate {
     }
 }
 
+#[cfg(test)]
 fn manual_step(prev: &RgbaImage, next: &RgbaImage, direction: i8) -> Align {
     match locate(prev, next, direction) {
         Locate::Hit(join) => Align::Hit(join.down, join.net()),
@@ -990,6 +993,7 @@ fn lenient_shift(prev: &RgbaImage, next: &RgbaImage, hint: u32) -> Option<u32> {
     Some(hit.shift)
 }
 
+#[cfg(test)]
 fn content_shifted(prev: &RgbaImage, next: &RgbaImage) -> bool {
     if prev.dimensions() != next.dimensions() {
         return false;

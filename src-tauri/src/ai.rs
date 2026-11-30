@@ -2,6 +2,7 @@
 //! Endpoint resolution follows the same rules as DBX: a bare origin gets `/v1`,
 //! and `/chat/completions` is appended unless it is already there.
 
+#[cfg(not(windows))]
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,11 +17,11 @@ pub struct AiConfig {
     pub model: String,
 }
 
-const TRANSLATE_SYSTEM: &str = "Translate each numbered line into Simplified Chinese. Keep the same numbers and the same count of lines. Output only those lines. Wrap at most two key terms per line in 【】.";
+const TRANSLATE_SYSTEM: &str = "Translate each numbered line into Simplified Chinese. Keep the same numbers and the same count of lines. Output only those lines.";
 
 const READ_SYSTEM: &str = "You can see the screenshot. Read every text line in reading order. Reply with the original text only, one visual line per line. Do not translate. Do not add commentary.";
 
-const SEE_SYSTEM: &str = "You can see the screenshot. Read every text line and translate it into natural Simplified Chinese. Reply with one line per region and nothing else. Format: left,top,right,bottom|简体中文. The four numbers are integers from 0 to 1000, a tight box around the full line relative to the image width and height. Keep product names and code that should stay in English. Wrap at most two key terms per line in 【】, never a whole line. Do not number the lines.";
+const SEE_SYSTEM: &str = "You can see the screenshot. Read every text line and translate it into natural Simplified Chinese. Reply with one line per region and nothing else. Format: left,top,right,bottom|简体中文. The four numbers are integers from 0 to 1000, a tight box around the full line relative to the image width and height. Keep product names and code that should stay in English. Do not number the lines.";
 
 pub fn chat_url(endpoint: &str) -> Result<String, String> {
     let ep = endpoint.trim().trim_end_matches('/');
@@ -224,10 +225,6 @@ fn shrink_png(bytes: &[u8]) -> Vec<u8> {
     encoded.into_inner()
 }
 
-fn vision_agent() -> ureq::Agent {
-    http_agent(Duration::from_secs(30))
-}
-
 /// Thinking models spend the output budget before writing `content`. Translation does not need that.
 fn disable_thinking(body: &mut serde_json::Value, config: &AiConfig) {
     let model = config.model.to_ascii_lowercase();
@@ -308,12 +305,14 @@ fn token_budget(text: &str) -> u32 {
     count.saturating_add(48).clamp(64, 700)
 }
 
+#[cfg(not(windows))]
 fn agent() -> ureq::Agent {
     http_agent(Duration::from_secs(30))
 }
 
 /// The system proxy is on, and the API host is a fake-ip (`198.18.0.0/15`).
 /// A direct connect waits until Windows error 10060. Browser traffic uses the proxy.
+#[cfg(not(windows))]
 fn http_agent(timeout: Duration) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new().timeout(timeout);
     if let Some(proxy) = system_proxy() {
@@ -322,12 +321,14 @@ fn http_agent(timeout: Duration) -> ureq::Agent {
     builder.build()
 }
 
+#[cfg(not(windows))]
 fn system_proxy() -> Option<ureq::Proxy> {
     let url = env_proxy().or_else(windows_proxy)?;
     eprintln!("ai: using proxy {url}");
     ureq::Proxy::new(&url).ok()
 }
 
+#[cfg(not(windows))]
 fn env_proxy() -> Option<String> {
     let value = std::env::var("HTTPS_PROXY")
         .or_else(|_| std::env::var("https_proxy"))
@@ -518,6 +519,7 @@ fn winhttp_send(method: &str, url: &str, key: &str, body: Option<&[u8]>) -> Resu
     }
 }
 
+#[cfg(windows)]
 fn split_http_url(url: &str) -> Result<(bool, String, u16, String), String> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| format!("无效的接口地址：{url}"))?;
     let https = scheme == "https";
@@ -531,32 +533,9 @@ fn split_http_url(url: &str) -> Result<(bool, String, u16, String), String> {
     Ok((https, host, port, path))
 }
 
+#[cfg(windows)]
 fn utf16(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn http_error(error: ureq::Error) -> String {
-    match error {
-        ureq::Error::Status(code, response) => {
-            let body = response.into_string().unwrap_or_default();
-            let detail = serde_json::from_str::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|value| {
-                    value.get("error")
-                        .and_then(|error| error.get("message"))
-                        .and_then(|message| message.as_str())
-                        .map(str::trim)
-                        .filter(|message| !message.is_empty())
-                        .map(clip)
-                })
-                .unwrap_or_else(|| {
-                    let trimmed = body.trim();
-                    if trimmed.is_empty() { format!("HTTP {code}") } else { clip(trimmed) }
-                });
-            format!("接口返回 {code}：{detail}")
-        }
-        ureq::Error::Transport(error) => format!("连不上接口：{error}"),
-    }
 }
 
 fn clip(text: &str) -> String {

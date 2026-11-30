@@ -16,7 +16,7 @@ export type Layer =
   | { id: string; type: "mosaic"; points: Point[]; radius: number; block: number; shape?: MosaicShape; mode?: MosaicMode; x?: number; y?: number; w?: number; h?: number; color?: string }
   | { id: string; type: "highlight"; x: number; y: number; w: number; h: number; ellipse: boolean; color?: string }
   | { id: string; type: "spotlight"; x: number; y: number; w: number; h: number }
-  | { id: string; type: "text"; x: number; y: number; text: string; color: string; size: number; bg?: TextBgStyle }
+  | { id: string; type: "text"; x: number; y: number; text: string; color: string; size: number; bg?: TextBgStyle; shadow?: boolean }
   | { id: string; type: "number"; x: number; y: number; n: number; color: string }
   | { id: string; type: "watermark"; text: string; color: string; size: number };
 

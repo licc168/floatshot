@@ -338,6 +338,10 @@ function paintStyledText(
 ) {
   const style = layer.bg ?? "none";
   if (style === "none") {
+    if (layer.shadow === false) {
+      paintDeviceText(ctx, layer.x, layer.y, layer.text, layer.color, layer.size, selection, viewScale);
+      return;
+    }
     ctx.save();
     ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
     ctx.shadowBlur = 4;

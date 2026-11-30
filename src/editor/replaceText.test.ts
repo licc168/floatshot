@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasChinese, parseNumberedTranslation, parseSeenLines, replacementLayers } from "./replaceText.ts";
+import { hasChinese, parseNumberedTranslation, parseSeenLines, replacementLayers, runInOrder } from "./replaceText.ts";
 
 test("english echoed by the model is not treated as a translation", () => {
   assert.equal(hasChinese(["Schema diff — compare structures across connections"]), false);
@@ -40,7 +40,7 @@ test("each line fits its own box", () => {
   assert.deepEqual(sizes, [16, 36, 5]);
 });
 
-test("key terms marked by the model are drawn in a second color", () => {
+test("stray emphasis brackets are stripped and rendered in one unified color without shadow", () => {
   const layers = replacementLayers(
     [{ text: "Autocomplete", x: 0, y: 0, w: 200, h: 16 }],
     ["支持【自动补全】和运行"],
@@ -51,8 +51,60 @@ test("key terms marked by the model are drawn in a second color", () => {
     40,
   );
   const text = layers.filter((layer) => layer.type === "text");
-  assert.deepEqual(text.map((layer) => layer.type === "text" ? layer.text : ""), ["支持", "自动补全", "和运行"]);
-  assert.deepEqual(text.map((layer) => layer.type === "text" ? layer.color : ""), ["#111111", "#c2410c", "#111111"]);
+  assert.equal(text.length, 1);
+  assert.equal(text[0]?.type === "text" ? text[0].text : "", "支持自动补全和运行");
+  assert.equal(text[0]?.type === "text" ? text[0].color : "", "#111111");
+  assert.equal(text[0]?.type === "text" ? text[0].shadow : undefined, false);
+});
+
+test("dark background text keeps light foreground ink without shadow", () => {
+  const pixels = new Uint8ClampedArray(8 * 8 * 4);
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = 24;
+    pixels[i + 1] = 24;
+    pixels[i + 2] = 27;
+    pixels[i + 3] = 255;
+  }
+  for (let y = 3; y <= 4; y += 1) {
+    for (let x = 2; x <= 5; x += 1) {
+      const index = (y * 8 + x) * 4;
+      pixels[index] = 245;
+      pixels[index + 1] = 245;
+      pixels[index + 2] = 245;
+    }
+  }
+  const layers = replacementLayers(
+    [{ text: "Save", x: 1, y: 1, w: 5, h: 5 }],
+    ["保存"],
+    0,
+    0,
+    pixels,
+    8,
+    8,
+  );
+  const text = layers.find((layer) => layer.type === "text");
+  assert.equal(text?.type === "text" ? text.color : "", "#f5f5f5");
+  assert.equal(text?.type === "text" ? text.shadow : undefined, false);
+});
+
+test("runInOrder runs workers concurrently and delivers results top-to-bottom", async () => {
+  const started: number[] = [];
+  const delivered: number[] = [];
+  const delays = [30, 15, 5];
+  await runInOrder(
+    ["top", "middle", "bottom"],
+    async (item, index) => {
+      started.push(index);
+      await new Promise((resolve) => setTimeout(resolve, delays[index]));
+      return `${index}:${item}`;
+    },
+    (result, _item, index) => {
+      delivered.push(index);
+      assert.equal(result, `${index}:${["top", "middle", "bottom"][index]}`);
+    },
+  );
+  assert.deepEqual(started, [0, 1, 2]);
+  assert.deepEqual(delivered, [0, 1, 2]);
 });
 
 test("colored antialiasing around black type stays black", () => {

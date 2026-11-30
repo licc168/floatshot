@@ -3,7 +3,7 @@ import { isDoubleClick } from "../lib/pin";
 import { clampRect, contains, isDragGlitch, normalize, nudgeRectSize, square, type Rect } from "../lib/selection";
 import { useI18n } from "../i18n";
 import { ocrLines, ocrPng, tracePage, translateEnglishToChinese, type ShotImage } from "../api";
-import { hasChinese, parseNumberedTranslation, plainTranslation, replacementLayers, type LineBox } from "./replaceText";
+import { hasChinese, parseNumberedTranslation, plainTranslation, replacementLayers, runInOrder, type LineBox } from "./replaceText";
 import { BEAUTIFY_BACKGROUNDS, BEAUTIFY_HEADER_HEIGHT, BEAUTIFY_PADDING_PRESETS, BEAUTIFY_RADIUS_PRESETS, beautifyBackgroundCss, parseBeautifyConfig, type BeautifyConfig } from "./beautify";
 import { dockToolbar, type Dock } from "./dock";
 import { previewScale, renderPng, renderRgba, renderScene } from "./draw";
@@ -899,21 +899,22 @@ export function Annotator(props: Props) {
       const batches: LineBox[][] = [];
       for (let index = 0; index < english.length; index += 8) batches.push(english.slice(index, index + 8));
       let painted = 0;
-      let queue = Promise.resolve();
       const copied: string[] = [];
-      await Promise.all(batches.map(async (batch) => {
-        const numbered = batch.map((line, index) => `${index + 1}. ${line.text.replace(/\s+/g, " ").trim()}`).join("\n");
-        const raw = await translateEnglishToChinese(numbered);
-        const chinese = parseNumberedTranslation(raw, batch.length);
-        if (!chinese || !hasChinese(chinese)) return;
-        const run = queue.then(() => {
+      await runInOrder(
+        batches,
+        async (batch) => {
+          const numbered = batch.map((line, index) => `${index + 1}. ${line.text.replace(/\s+/g, " ").trim()}`).join("\n");
+          const raw = await translateEnglishToChinese(numbered);
+          const chinese = parseNumberedTranslation(raw, batch.length);
+          return chinese && hasChinese(chinese) ? chinese : null;
+        },
+        (chinese, batch) => {
+          if (!chinese) return;
           placeTranslation(batch, chinese, t("translating"));
           painted += 1;
           copied.push(...chinese);
-        });
-        queue = run.then(() => undefined, () => undefined);
-        await run;
-      }));
+        },
+      );
       if (painted === 0) {
         setNote(t("translateEnglish"));
         return;

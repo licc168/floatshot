@@ -63,29 +63,44 @@ export function replacementLayers(
   const count = Math.min(lines.length, translated.length);
   const boxes: Array<{ text: string; box: { x: number; y: number; w: number; h: number } }> = [];
   for (let index = 0; index < count; index += 1) {
-    const text = translated[index].trim();
-    if (!text) continue;
+    const plain = translated[index].replace(/[【】]/g, "").trim();
+    if (!plain) continue;
     const line = lines[index];
     const box = snap(clip(originX + line.x, originY + line.y, line.w, line.h, width, height));
     if (box.w < 2 || box.h < 2) continue;
-    boxes.push({ text, box });
+    boxes.push({ text: plain, box });
   }
-  const layers: Layer[] = [];
+  const covers: Layer[] = [];
+  const texts: Layer[] = [];
   for (const item of boxes) {
     const { text, box } = item;
     const { bg, fg } = pixels ? samplePatch(pixels, width, height, box) : { bg: "#ffffff", fg: "#111111" };
-    const marked = emphasisColor(bg);
     const size = fitSize(text, box.w, box.h);
     const cover = snap(clip(box.x - 1, box.y - 1, box.w + 2, box.h + 2, width, height));
-    layers.push({ id: uid(), type: "rect", x: cover.x, y: cover.y, w: cover.w, h: cover.h, color: bg, thickness: 1, filled: true });
-    let x = box.x;
+    covers.push({ id: uid(), type: "rect", x: cover.x, y: cover.y, w: cover.w, h: cover.h, color: bg, thickness: 1, filled: true });
     const y = box.y + Math.max(0, Math.round((box.h - size) / 2));
-    for (const run of emphasisRuns(text)) {
-      layers.push({ id: uid(), type: "text", x, y, text: run.text, color: run.emphasis ? marked : fg, size });
-      x += Math.round(textWidth(run.text, size));
-    }
+    texts.push({ id: uid(), type: "text", x: box.x, y, text, color: fg, size, shadow: false });
   }
-  return layers;
+  return [...covers, ...texts];
+}
+
+/** Run batch work in parallel, but deliver results strictly in top-to-bottom batch order. */
+export async function runInOrder<T, R>(
+  items: readonly T[],
+  worker: (item: T, index: number) => Promise<R>,
+  onReady: (result: R, item: T, index: number) => void,
+): Promise<void> {
+  const tasks = items.map((item, index) =>
+    worker(item, index).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ),
+  );
+  for (let index = 0; index < tasks.length; index += 1) {
+    const outcome = await tasks[index]!;
+    if (!outcome.ok) throw outcome.error;
+    onReady(outcome.value, items[index]!, index);
+  }
 }
 
 function clip(x: number, y: number, w: number, h: number, width: number, height: number) {
@@ -94,32 +109,6 @@ function clip(x: number, y: number, w: number, h: number, width: number, height:
   const x1 = Math.min(width, x + w);
   const y1 = Math.min(height, y + h);
   return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
-}
-
-function emphasisRuns(text: string): Array<{ text: string; emphasis: boolean }> {
-  const runs: Array<{ text: string; emphasis: boolean }> = [];
-  const pattern = /【([^】]+)】/g;
-  let cursor = 0;
-  for (const match of text.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    if (start > cursor) runs.push({ text: text.slice(cursor, start), emphasis: false });
-    if (match[1]) runs.push({ text: match[1], emphasis: true });
-    cursor = start + match[0].length;
-  }
-  if (cursor < text.length) runs.push({ text: text.slice(cursor), emphasis: false });
-  return runs.filter((run) => run.text.length > 0);
-}
-
-function emphasisColor(bg: string): string {
-  const background = rgb(bg);
-  return luminance(background) > 160 ? "#c2410c" : "#fbbf24";
-}
-
-function rgb(value: string): Rgb {
-  const match = /^#([0-9a-f]{6})$/i.exec(value);
-  if (!match) return [17, 17, 17];
-  const hex = match[1] ?? "111111";
-  return [Number.parseInt(hex.slice(0, 2), 16), Number.parseInt(hex.slice(2, 4), 16), Number.parseInt(hex.slice(4, 6), 16)];
 }
 
 function textWidth(text: string, size: number): number {
@@ -182,10 +171,13 @@ function samplePatch(
   return { bg: hex(bg), fg: hex(fg) };
 }
 
-/** ClearType leaves red and green fringes around black type. The darkest quarter is the stroke itself. */
+/** ClearType leaves red and green fringes around text. Pick the stroke quarter furthest in luminance from the background. */
 function inkColor(pixels: Rgb[], bg: Rgb): Rgb {
-  const ranked = pixels.slice().sort((left, right) => luminance(left) - luminance(right));
-  if (ranked.length === 0) return contrast(bg);
+  if (pixels.length === 0) return contrast(bg);
+  const darkBg = luminance(bg) <= 160;
+  const ranked = pixels.slice().sort((left, right) =>
+    darkBg ? luminance(right) - luminance(left) : luminance(left) - luminance(right),
+  );
   const keep = Math.max(1, Math.ceil(ranked.length * 0.25));
   return medianColor(ranked.slice(0, keep));
 }
