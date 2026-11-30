@@ -288,6 +288,8 @@ body:has(.scroll-frame) #root, body:has(.scroll-hud) #root, body:has(.record-fra
 .subbar button.seg { min-width: 0; height: 24px; padding: 0 7px; font-size: 12px; border-radius: 6px; color: #444; }
 .subbar button.seg.on { background: #fff; color: #111; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 .beautify-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 4px; border-left: 1px solid #e6e6e6; }
+.beautify-slider input[type="range"] { width: 72px; }
+.beautify-slider .val { min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; color: #666; }
 .beautify-backdrop { position: absolute; z-index: 0; pointer-events: none; overflow: hidden; }
 .beautify-card { position: relative; box-sizing: border-box; overflow: hidden; border: 1px solid rgba(0, 0, 0, 0.14); }
 .beautify-card.shadow { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34); }

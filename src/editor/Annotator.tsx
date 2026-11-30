@@ -4,7 +4,7 @@ import { clampRect, contains, isDragGlitch, normalize, nudgeRectSize, square, ty
 import { useI18n } from "../i18n";
 import { ocrLines, ocrPng, tracePage, translateEnglishToChinese, type ShotImage } from "../api";
 import { hasChinese, parseNumberedTranslation, plainTranslation, replacementLayers, runInOrder, type LineBox } from "./replaceText";
-import { BEAUTIFY_BACKGROUNDS, BEAUTIFY_HEADER_HEIGHT, BEAUTIFY_PADDING_PRESETS, BEAUTIFY_RADIUS_PRESETS, beautifyBackgroundCss, parseBeautifyConfig, type BeautifyConfig } from "./beautify";
+import { BEAUTIFY_BACKGROUNDS, BEAUTIFY_HEADER_HEIGHT, BEAUTIFY_PADDING_RANGE, BEAUTIFY_RADIUS_RANGE, beautifyBackgroundCss, parseBeautifyConfig, type BeautifyConfig } from "./beautify";
 import { dockToolbar, type Dock } from "./dock";
 import { previewScale, renderPng, renderRgba, renderScene } from "./draw";
 import { appendStrokePoint, COLORS, cycleSelectedLayer, duplicateLayer, hitTest, layerBounds, MAX_FONT, MIN_FONT, moveLayer, parseLayers, renumberBadges, resizeBox, resizeTextLayer, snapAngle45, uid, type Layer, type MosaicMode, type MosaicShape, type TextBgStyle } from "./model";
@@ -168,6 +168,7 @@ export function Annotator(props: Props) {
     const visible = editingId ? layers.filter((layer) => layer.id !== editingId) : layers;
     return draft ? [...visible, draft] : visible;
   }, [layers, draft, editingId]);
+  const paintCanvas = shown.length > 0 || beautify.enabled;
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -212,7 +213,7 @@ export function Annotator(props: Props) {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    if (shown.length === 0) {
+    if (!paintCanvas) {
       canvas.width = 1;
       canvas.height = 1;
       return;
@@ -220,12 +221,12 @@ export function Annotator(props: Props) {
     const rect = canvas.getBoundingClientRect();
     const viewScale = previewScale(props.selection.w, props.selection.h, rect.width, rect.height, window.devicePixelRatio);
     try {
-      renderScene(ctx, props.image, props.selection, shown, viewScale, false);
+      renderScene(ctx, props.image, props.selection, shown, viewScale, beautify.enabled);
       if (needsCanvasFlush) ctx.getImageData(0, 0, 1, 1);
     } catch (error) {
       console.error(error);
     }
-  }, [props.image, props.selection, shown, frame.w, frame.h]);
+  }, [props.image, props.selection, shown, paintCanvas, beautify.enabled, frame.w, frame.h]);
 
   function push(next: Layer[]) {
     const previous = layersRef.current;
@@ -1247,6 +1248,7 @@ export function Annotator(props: Props) {
   const headerScaled = beautify.enabled && beautify.showHeader ? BEAUTIFY_HEADER_HEIGHT * selScale : 0;
   const padScaled = beautify.enabled ? beautify.padding * selScale : 0;
   const cornerScaled = beautify.enabled ? Math.min(beautify.cornerRadius * selScale, Math.min(box.width, box.height + headerScaled) * 0.5) : 0;
+  const contentRadius = beautify.enabled ? (beautify.showHeader ? `0 0 ${cornerScaled}px ${cornerScaled}px` : cornerScaled) : 0;
 
   return (
     <div className={props.desktop ? "anno-layer" : "editor-root"}>
@@ -1309,8 +1311,8 @@ export function Annotator(props: Props) {
             </div>
           </div>
         )}
-        <canvas ref={canvasRef} className="anno" hidden={shown.length === 0} style={{ left: box.left, top: box.top, width: box.width, height: box.height }} />
-        <div className="hole" style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: beautify.enabled && !beautify.showHeader ? cornerScaled : 0 }} />
+        <canvas ref={canvasRef} className="anno" hidden={!paintCanvas} style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: contentRadius }} />
+        <div className="hole" style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: contentRadius }} />
         {props.editableSelection && <SelectionHandles box={box} />}
         {selected && !textDraft && <Handles layer={selectedLayer} box={selectedScreen ?? box} arrowPoints={arrowPoints} />}
         {selectedScreen && !textDraft && <div className="layer-box" style={selectedScreen} />}
@@ -1504,20 +1506,30 @@ export function Annotator(props: Props) {
                   />
                 ))}
               </div>
-              <div className="seg-group">
-                {BEAUTIFY_PADDING_PRESETS.map((pad) => (
-                  <button key={pad} className={beautify.padding === pad ? "seg on" : "seg"} onClick={() => setBeautify((prev) => ({ ...prev, enabled: true, padding: pad }))}>
-                    {pad === 0 ? t("padNone") : pad}
-                  </button>
-                ))}
-              </div>
-              <div className="seg-group">
-                {BEAUTIFY_RADIUS_PRESETS.map((r) => (
-                  <button key={r} className={beautify.cornerRadius === r ? "seg on" : "seg"} onClick={() => setBeautify((prev) => ({ ...prev, enabled: true, cornerRadius: r }))}>
-                    {r}px
-                  </button>
-                ))}
-              </div>
+              <label className="beautify-slider">
+                <span>{t("windowPadding")}</span>
+                <input
+                  type="range"
+                  min={BEAUTIFY_PADDING_RANGE.min}
+                  max={BEAUTIFY_PADDING_RANGE.max}
+                  step={BEAUTIFY_PADDING_RANGE.step}
+                  value={beautify.padding}
+                  onChange={(event) => setBeautify((prev) => ({ ...prev, enabled: true, padding: Number(event.target.value) }))}
+                />
+                <span className="val">{beautify.padding}px</span>
+              </label>
+              <label className="beautify-slider">
+                <span>{t("windowRadius")}</span>
+                <input
+                  type="range"
+                  min={BEAUTIFY_RADIUS_RANGE.min}
+                  max={BEAUTIFY_RADIUS_RANGE.max}
+                  step={BEAUTIFY_RADIUS_RANGE.step}
+                  value={beautify.cornerRadius}
+                  onChange={(event) => setBeautify((prev) => ({ ...prev, enabled: true, cornerRadius: Number(event.target.value) }))}
+                />
+                <span className="val">{beautify.cornerRadius}px</span>
+              </label>
               <button className={beautify.showHeader ? "seg on" : "seg"} onClick={() => setBeautify((prev) => ({ ...prev, enabled: true, showHeader: !prev.showHeader }))}>
                 {t("windowHeader")}
               </button>

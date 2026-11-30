@@ -3,6 +3,7 @@ import test from "node:test";
 import { beautifyMetrics, DEFAULT_BEAUTIFY, parseBeautifyConfig } from "./beautify.ts";
 
 test("parseBeautifyConfig falls back cleanly on invalid input", () => {
+  assert.equal(DEFAULT_BEAUTIFY.padding, 16);
   assert.deepEqual(parseBeautifyConfig(""), DEFAULT_BEAUTIFY);
   assert.deepEqual(parseBeautifyConfig("not-json"), DEFAULT_BEAUTIFY);
   const custom = parseBeautifyConfig(JSON.stringify({ enabled: true, background: "auroraMist", padding: 16, cornerRadius: 20, showHeader: false }));

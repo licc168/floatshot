@@ -90,6 +90,8 @@ const copy = {
   fill: ["填充", "Fill"],
   ellipseShape: ["椭圆高亮", "Ellipse highlight"],
   padNone: ["无", "None"],
+  windowPadding: ["边距", "Padding"],
+  windowRadius: ["圆角", "Radius"],
   windowHeader: ["标题栏", "Header"],
   windowShadow: ["投影", "Shadow"],
   setDefault: ["设为默认", "Set default"],

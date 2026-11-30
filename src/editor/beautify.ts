@@ -30,8 +30,8 @@ export const BEAUTIFY_BACKGROUNDS: Array<{
   { id: "warmSand", stops: ["#f6d365", "#fda085"] },
 ];
 
-export const BEAUTIFY_PADDING_PRESETS = [0, 16, 32, 52] as const;
-export const BEAUTIFY_RADIUS_PRESETS = [0, 12, 20] as const;
+export const BEAUTIFY_PADDING_RANGE = { min: 0, max: 80, step: 2 } as const;
+export const BEAUTIFY_RADIUS_RANGE = { min: 0, max: 32, step: 1 } as const;
 
 export const DEFAULT_BEAUTIFY: BeautifyConfig = {
   enabled: false,
@@ -40,7 +40,7 @@ export const DEFAULT_BEAUTIFY: BeautifyConfig = {
   darkHeader: false,
   shadow: true,
   cornerRadius: 12,
-  padding: 32,
+  padding: 16,
 };
 
 export function parseBeautifyConfig(raw?: string): BeautifyConfig {
