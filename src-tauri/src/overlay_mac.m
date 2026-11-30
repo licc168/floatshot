@@ -754,3 +754,45 @@ int shotlet_overlay_onscreen(void *raw) {
     }
     return on;
 }
+
+static NSRunningApplication *shotlet_previous_app = nil;
+
+void shotlet_remember_foreground(void) {
+    void (^remember)(void) = ^{
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        pid_t selfPid = NSProcessInfo.processInfo.processIdentifier;
+        if (front != nil && front.processIdentifier != selfPid) {
+            shotlet_previous_app = front;
+        }
+    };
+    if ([NSThread isMainThread]) {
+        remember();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), remember);
+    }
+}
+
+void shotlet_restore_foreground(void) {
+    void (^restore)(void) = ^{
+        NSRunningApplication *prev = shotlet_previous_app;
+        shotlet_previous_app = nil;
+        if (prev == nil || prev.terminated || !NSApp.isActive) {
+            return;
+        }
+        BOOL hasTitledVisible = NO;
+        for (NSWindow *window in NSApp.windows) {
+            if (window.isVisible && ![window isKindOfClass:[NSPanel class]] && (window.styleMask & NSWindowStyleMaskTitled)) {
+                hasTitledVisible = YES;
+                break;
+            }
+        }
+        if (!hasTitledVisible) {
+            [prev activateWithOptions:0];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        restore();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), restore);
+    }
+}

@@ -22,7 +22,7 @@ test("numbered screenshot lines stay in order", () => {
   assert.deepEqual(lines, ["设置", "保存"]);
 });
 
-test("one translation uses one font size", () => {
+test("each line fits its own box", () => {
   const layers = replacementLayers(
     [
       { text: "Save", x: 0, y: 0, w: 80, h: 16 },
@@ -37,7 +37,7 @@ test("one translation uses one font size", () => {
     140,
   );
   const sizes = layers.filter((layer) => layer.type === "text").map((layer) => layer.type === "text" ? layer.size : 0);
-  assert.deepEqual(sizes, [15, 15, 15]);
+  assert.deepEqual(sizes, [16, 36, 5]);
 });
 
 test("key terms marked by the model are drawn in a second color", () => {

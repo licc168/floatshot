@@ -38,3 +38,55 @@ export function isDragGlitch(point: { x: number; y: number }, last: { x: number;
 export function intersects(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
+
+export function fromCenter(cx: number, cy: number, x: number, y: number, lockSquare: boolean): Rect {
+  let hw = Math.abs(x - cx);
+  let hh = Math.abs(y - cy);
+  if (lockSquare) {
+    const side = Math.max(hw, hh);
+    hw = side;
+    hh = side;
+  }
+  return { x: cx - hw, y: cy - hh, w: hw * 2, h: hh * 2 };
+}
+
+export function panRect(
+  rect: Rect,
+  dx: number,
+  dy: number,
+  bounds: Rect,
+): { rect: Rect; actualDx: number; actualDy: number } {
+  const shifted = clampRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, bounds);
+  return {
+    rect: shifted,
+    actualDx: shifted.x - rect.x,
+    actualDy: shifted.y - rect.y,
+  };
+}
+
+export function nudgeRectSize(
+  rect: Rect,
+  dw: number,
+  dh: number,
+  bounds: Rect,
+  minSize = 4,
+): Rect {
+  const maxW = Math.max(minSize, bounds.x + bounds.w - rect.x);
+  const maxH = Math.max(minSize, bounds.y + bounds.h - rect.y);
+  return {
+    x: rect.x,
+    y: rect.y,
+    w: Math.min(maxW, Math.max(minSize, rect.w + dw)),
+    h: Math.min(maxH, Math.max(minSize, rect.h + dh)),
+  };
+}
+
+export function hexToRgbString(hex: string): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return "rgb(0, 0, 0)";
+  const value = match[1]!;
+  const r = Number.parseInt(value.slice(0, 2), 16);
+  const g = Number.parseInt(value.slice(2, 4), 16);
+  const b = Number.parseInt(value.slice(4, 6), 16);
+  return `rgb(${r}, ${g}, ${b})`;
+}

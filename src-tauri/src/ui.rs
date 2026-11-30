@@ -393,6 +393,7 @@ fn places_for(frozen: &FrozenCapture, generation: u64) -> Vec<OverlayPlace> {
 /// Takes every overlay off the desktop. Returns whether one was actually showing,
 /// so the grab can wait for those pixels to leave.
 pub fn conceal_overlays(app: &AppHandle) -> bool {
+    hide_preview_card(app);
     let mut covered = false;
     for label in overlay_labels(app) {
         let Some(window) = app.get_webview_window(&label) else {
@@ -585,6 +586,8 @@ unsafe extern "C" {
     ) -> i32;
     fn shotlet_cancel_overlay(window: *mut std::ffi::c_void);
     fn shotlet_overlay_onscreen(window: *mut std::ffi::c_void) -> i32;
+    fn shotlet_remember_foreground();
+    fn shotlet_restore_foreground();
 }
 
 fn hide_overlay_window(window: &WebviewWindow) {
@@ -1015,20 +1018,31 @@ fn remember_foreground() {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        shotlet_remember_foreground();
+    }
 }
 
 fn restore_foreground() {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
         let raw = PRIOR_FOREGROUND.lock().ok().map(|mut slot| std::mem::replace(&mut *slot, 0)).unwrap_or(0);
         if raw == 0 {
             return;
         }
         unsafe {
-            let _ = SetForegroundWindow(HWND(raw as *mut std::ffi::c_void));
+            let hwnd = HWND(raw as *mut std::ffi::c_void);
+            if IsWindow(Some(hwnd)).as_bool() {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        shotlet_restore_foreground();
     }
 }
 
@@ -1739,6 +1753,95 @@ pub fn switch_pin_group(app: &AppHandle) {
     });
 }
 
+pub fn close_all_pins(app: &AppHandle) {
+    let labels = pin_session::active_labels(app.state::<AppState>().inner());
+    if labels.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    let _ = on_main(&app, move |app| {
+        for label in labels {
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.close();
+            }
+        }
+    });
+}
+
+const PREVIEW_W: i32 = 248;
+const PREVIEW_H: i32 = 184;
+const PREVIEW_MARGIN: i32 = 18;
+
+fn preview_origin(corner: &str) -> (i32, i32) {
+    let rects = capture::monitor_rects();
+    let (cx, cy) = capture::cursor_point().unwrap_or((100, 100));
+    let monitor = capture::monitor_at_point(&rects, cx, cy).or_else(|| rects.first().copied());
+    let Some(monitor) = monitor else {
+        return (PREVIEW_MARGIN, PREVIEW_MARGIN);
+    };
+    let mw = monitor.width as i32;
+    let mh = monitor.height as i32;
+    let right = monitor.x + mw - PREVIEW_W - PREVIEW_MARGIN;
+    let left = monitor.x + PREVIEW_MARGIN;
+    let bottom = monitor.y + mh - PREVIEW_H - PREVIEW_MARGIN - 36;
+    let top = monitor.y + PREVIEW_MARGIN;
+    match corner {
+        "bl" => (left, bottom.max(top)),
+        "tr" => (right.max(left), top),
+        "tl" => (left, top),
+        _ => (right.max(left), bottom.max(top)),
+    }
+}
+
+pub fn hide_preview_card(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("preview") else {
+        return;
+    };
+    if on_main_thread() {
+        let _ = window.hide();
+        return;
+    }
+    let app_for_task = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = app_for_task.get_webview_window("preview") {
+            let _ = window.hide();
+        }
+    });
+}
+
+pub fn show_preview_card(app: &AppHandle) {
+    let corner = read_settings(app).map(|s| s.preview_corner).unwrap_or_else(|_| "br".into());
+    let app = app.clone();
+    let _ = on_main(&app, move |app| {
+        let (x, y) = preview_origin(&corner);
+        let window = match app.get_webview_window("preview") {
+            Some(window) => window,
+            None => match WebviewWindowBuilder::new(app, "preview", view_url("view=preview"))
+                .title("Shotlet Preview")
+                .decorations(false)
+                .always_on_top(true)
+                .resizable(false)
+                .transparent(true)
+                .shadow(false)
+                .skip_taskbar(true)
+                .focused(false)
+                .visible(false)
+                .inner_size(f64::from(PREVIEW_W), f64::from(PREVIEW_H))
+                .background_color(tauri::utils::config::Color(0, 0, 0, 0))
+                .build()
+            {
+                Ok(window) => window,
+                Err(_) => return,
+            },
+        };
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        let _ = window.set_size(LogicalSize::new(f64::from(PREVIEW_W), f64::from(PREVIEW_H)));
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+        let _ = app.emit_to("preview", "preview-show", ());
+    });
+}
+
 const SCROLL_FRAME: &str = "scroll-frame";
 const SCROLL_HUD: &str = "scroll-hud";
 static SCROLL_HUD_PIN: Mutex<Option<(i32, i32)>> = Mutex::new(None);
@@ -2085,6 +2188,7 @@ fn dispatch_menu(app: &AppHandle, id: &str) {
         "capture" => crate::commands::spawn_launch(app, "edit"),
         "capture-copy" => crate::commands::spawn_launch(app, "copy"),
         "capture-window" => crate::commands::spawn_launch(app, "window"),
+        "capture-repeat" => crate::commands::spawn_launch(app, "repeat"),
         "pin" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -2095,6 +2199,7 @@ fn dispatch_menu(app: &AppHandle, id: &str) {
         }
         "hide-pins" => toggle_pins(app),
         "pin-group" => switch_pin_group(app),
+        "close-pins" => close_all_pins(app),
         "history" => open_history(app),
         "settings" => open_settings(app),
         "quit" => app.exit(0),
@@ -2116,6 +2221,11 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         "capture-window",
         &action_label(if zh { "自定义截屏" } else { "Custom snip" }, &settings.window_shortcut),
     )?;
+    let capture_repeat = item(
+        app,
+        "capture-repeat",
+        &action_label(if zh { "重截上次区域" } else { "Repeat last region" }, &settings.repeat_shortcut),
+    )?;
     let pin = item(app, "pin", &action_label(if zh { "贴图" } else { "Pin" }, &settings.pin_shortcut))?;
     let hide_pins = item(
         app,
@@ -2127,6 +2237,7 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         "pin-group",
         &action_label(if zh { "切换到另一贴图组" } else { "Switch pin group" }, &settings.pin_group_shortcut),
     )?;
+    let close_pins = item(app, "close-pins", if zh { "关闭全部贴图" } else { "Close all pins" })?;
     let separator = PredefinedMenuItem::separator(app).map_err(err)?;
     let history = item(app, "history", if zh { "历史" } else { "History" })?;
     let preferences = item(app, "settings", if zh { "设置" } else { "Settings" })?;
@@ -2137,9 +2248,11 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
             &capture,
             &capture_copy,
             &capture_window,
+            &capture_repeat,
             &pin,
             &hide_pins,
             &pin_group,
+            &close_pins,
             &separator,
             &history,
             &preferences,

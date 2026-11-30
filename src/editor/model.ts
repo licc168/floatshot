@@ -4,19 +4,23 @@ import { appendStrokePoint } from "../lib/stroke.ts";
 export { appendStrokePoint };
 
 export type Point = { x: number; y: number };
+export type MosaicMode = "pixelate" | "blur" | "solid";
+export type MosaicShape = "rect" | "brush";
+export type TextBgStyle = "none" | "solid" | "frosted";
 
 export type Layer =
-  | { id: string; type: "rect"; x: number; y: number; w: number; h: number; color: string; thickness: number; filled: boolean }
-  | { id: string; type: "ellipse"; x: number; y: number; w: number; h: number; color: string; thickness: number; filled: boolean }
+  | { id: string; type: "rect"; x: number; y: number; w: number; h: number; color: string; thickness: number; filled: boolean; translucent?: boolean }
+  | { id: string; type: "ellipse"; x: number; y: number; w: number; h: number; color: string; thickness: number; filled: boolean; translucent?: boolean }
   | { id: string; type: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; thickness: number }
   | { id: string; type: "brush"; points: Point[]; color: string; thickness: number }
-  | { id: string; type: "mosaic"; points: Point[]; radius: number; block: number }
+  | { id: string; type: "mosaic"; points: Point[]; radius: number; block: number; shape?: MosaicShape; mode?: MosaicMode; x?: number; y?: number; w?: number; h?: number; color?: string }
   | { id: string; type: "highlight"; x: number; y: number; w: number; h: number; ellipse: boolean; color?: string }
-  | { id: string; type: "text"; x: number; y: number; text: string; color: string; size: number }
+  | { id: string; type: "spotlight"; x: number; y: number; w: number; h: number }
+  | { id: string; type: "text"; x: number; y: number; text: string; color: string; size: number; bg?: TextBgStyle }
   | { id: string; type: "number"; x: number; y: number; n: number; color: string }
   | { id: string; type: "watermark"; text: string; color: string; size: number };
 
-export const COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#111827"];
+export const COLORS = ["#ef4444", "#f97316", "#facc15", "#22c55e", "#3b82f6", "#a855f7", "#ffffff", "#111827"];
 export const MIN_FONT = 14;
 export const MAX_FONT = 72;
 
@@ -48,12 +52,17 @@ export function layerBounds(layer: Layer): Rect {
     case "rect":
     case "ellipse":
     case "highlight":
+    case "spotlight":
       return { x: layer.x, y: layer.y, w: layer.w, h: layer.h };
     case "arrow":
       return normalize(layer.x1, layer.y1, layer.x2, layer.y2);
     case "brush":
+      return pointsBounds(layer.points, layer.thickness);
     case "mosaic":
-      return pointsBounds(layer.points, layer.type === "mosaic" ? layer.radius : layer.thickness);
+      if (layer.shape === "rect" && layer.x != null && layer.y != null && layer.w != null && layer.h != null) {
+        return { x: layer.x, y: layer.y, w: layer.w, h: layer.h };
+      }
+      return pointsBounds(layer.points, layer.radius);
     case "text": {
       const box = textBox(layer.text, layer.size);
       return { x: layer.x, y: layer.y, w: box.w, h: box.h };
@@ -79,11 +88,16 @@ export function moveLayer(layer: Layer, dx: number, dy: number): Layer {
     case "rect":
     case "ellipse":
     case "highlight":
+    case "spotlight":
       return { ...layer, x: layer.x + dx, y: layer.y + dy };
     case "arrow":
       return { ...layer, x1: layer.x1 + dx, y1: layer.y1 + dy, x2: layer.x2 + dx, y2: layer.y2 + dy };
     case "brush":
+      return { ...layer, points: layer.points.map((point) => ({ x: point.x + dx, y: point.y + dy })) };
     case "mosaic":
+      if (layer.shape === "rect" && layer.x != null && layer.y != null) {
+        return { ...layer, x: layer.x + dx, y: layer.y + dy };
+      }
       return { ...layer, points: layer.points.map((point) => ({ x: point.x + dx, y: point.y + dy })) };
     case "text":
     case "number":
@@ -93,12 +107,29 @@ export function moveLayer(layer: Layer, dx: number, dy: number): Layer {
   }
 }
 
+function pointToSegmentDistSq(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const qx = x1 + t * dx - px;
+  const qy = y1 + t * dy - py;
+  return qx * qx + qy * qy;
+}
+
 export function hitTest(layers: Layer[], x: number, y: number): string | null {
   for (let index = layers.length - 1; index >= 0; index -= 1) {
     const layer = layers[index];
     if (layer.type === "watermark") continue;
+    if (layer.type === "arrow") {
+      const tol = Math.max(10, layer.thickness * 2.5);
+      if (pointToSegmentDistSq(x, y, layer.x1, layer.y1, layer.x2, layer.y2) <= tol * tol) {
+        return layer.id;
+      }
+      continue;
+    }
     const box = layerBounds(layer);
-    const pad = layer.type === "brush" || layer.type === "arrow" || layer.type === "text" ? 8 : 0;
+    const pad = layer.type === "brush" || layer.type === "text" ? 8 : 0;
     if (x >= box.x - pad && y >= box.y - pad && x <= box.x + box.w + pad && y <= box.y + box.h + pad) {
       return layer.id;
     }
@@ -143,7 +174,8 @@ export function rotateLayer(layer: Layer, _width: number, height: number): Layer
   switch (layer.type) {
     case "rect":
     case "ellipse":
-    case "highlight": {
+    case "highlight":
+    case "spotlight": {
       const corners = [map(layer.x, layer.y), map(layer.x + layer.w, layer.y), map(layer.x, layer.y + layer.h), map(layer.x + layer.w, layer.y + layer.h)];
       const xs = corners.map((point) => point.x);
       const ys = corners.map((point) => point.y);
@@ -155,7 +187,14 @@ export function rotateLayer(layer: Layer, _width: number, height: number): Layer
       return { ...layer, x1: start.x, y1: start.y, x2: end.x, y2: end.y };
     }
     case "brush":
+      return { ...layer, points: layer.points.map((point) => map(point.x, point.y)) };
     case "mosaic":
+      if (layer.shape === "rect" && layer.x != null && layer.y != null && layer.w != null && layer.h != null) {
+        const corners = [map(layer.x, layer.y), map(layer.x + layer.w, layer.y), map(layer.x, layer.y + layer.h), map(layer.x + layer.w, layer.y + layer.h)];
+        const xs = corners.map((point) => point.x);
+        const ys = corners.map((point) => point.y);
+        return { ...layer, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      }
       return { ...layer, points: layer.points.map((point) => map(point.x, point.y)) };
     case "text":
     case "number": {
@@ -165,6 +204,51 @@ export function rotateLayer(layer: Layer, _width: number, height: number): Layer
     case "watermark":
       return layer;
   }
+}
+
+/** Badges stay 1…n in the order they were drawn, including after one is removed. */
+export function renumberBadges(layers: Layer[]): Layer[] {
+  let next = 1;
+  let changed = false;
+  const updated = layers.map((layer) => {
+    if (layer.type !== "number") return layer;
+    const value = next;
+    next += 1;
+    if (layer.n === value) return layer;
+    changed = true;
+    return { ...layer, n: value };
+  });
+  return changed ? updated : layers;
+}
+
+export function duplicateLayer(layer: Layer, offset = 16): Layer {
+  const moved = moveLayer(layer, offset, offset);
+  return { ...moved, id: uid() };
+}
+
+export function snapAngle45(x1: number, y1: number, x2: number, y2: number): Point {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return { x: x2, y: y2 };
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return {
+    x: x1 + Math.cos(angle) * length,
+    y: y1 + Math.sin(angle) * length,
+  };
+}
+
+export function cycleSelectedLayer(layers: Layer[], currentId: string | null, reverse: boolean): string | null {
+  const selectable = layers.filter((layer) => layer.type !== "watermark");
+  if (selectable.length === 0) return null;
+  if (!currentId) {
+    return reverse ? selectable[selectable.length - 1]!.id : selectable[0]!.id;
+  }
+  const index = selectable.findIndex((layer) => layer.id === currentId);
+  if (index < 0) return selectable[0]!.id;
+  const step = reverse ? -1 : 1;
+  const nextIndex = (index + step + selectable.length) % selectable.length;
+  return selectable[nextIndex]!.id;
 }
 
 export function parseLayers(documentText: string): Layer[] {

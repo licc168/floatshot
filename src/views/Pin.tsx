@@ -1,11 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { copyPin, fetchPixels, isTauri, loadImage, onEvent, paintPixels, pinPath, pinReady, pinStandby, pinZoom, tracePage } from "../api";
+import { closeAllPins, copyPin, editPin, fetchPixels, isTauri, loadImage, onEvent, paintPixels, pickSavePath, pinPath, pinReady, pinStandby, pinZoom, quickSavePng, savePin, tracePage } from "../api";
 import { useI18n } from "../i18n";
+import { formatFilename } from "../lib/filename";
 import {
   PIN_MAX_OPACITY,
   PIN_MIN_OPACITY,
   PIN_OPACITY_STEP,
+  clampScale,
   isDoubleClick,
   nextScale,
   pinGlowCssPx,
@@ -15,9 +17,11 @@ import {
 type PinAssign = { id: string; width: number; height: number };
 
 export function Pin() {
-  const { t } = useI18n();
+  const { t, settings } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [failed, setFailed] = useState("");
   const [painted, setPainted] = useState(false);
   const [opacity, setOpacity] = useState(1);
@@ -26,6 +30,7 @@ export function Pin() {
   const pinRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const idRef = useRef("");
+  const sizeRef = useRef({ w: 0, h: 0 });
   const lastClickRef = useRef<ClickStamp | null>(null);
   const revealedRef = useRef(false);
   const scaleRef = useRef(1);
@@ -61,6 +66,7 @@ export function Pin() {
           if (cancel) return;
           canvas.width = image.naturalWidth;
           canvas.height = image.naturalHeight;
+          sizeRef.current = { w: image.naturalWidth, h: image.naturalHeight };
           canvas.getContext("2d")?.drawImage(image, 0, 0);
           setPainted(true);
           return;
@@ -71,6 +77,7 @@ export function Pin() {
           setFailed(tRef.current("empty"));
           return;
         }
+        sizeRef.current = { w: width, h: height };
         tracePage("pin: pixels painted");
         setPainted(true);
         void revealPin(revealedRef);
@@ -106,7 +113,7 @@ export function Pin() {
     const onWheel = (event: WheelEvent) => {
       if (!painted) return;
       event.preventDefault();
-      if (event.ctrlKey || event.metaKey) {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
         setOpacity((value) => Math.min(PIN_MAX_OPACITY, Math.max(PIN_MIN_OPACITY, value + (event.deltaY < 0 ? PIN_OPACITY_STEP : -PIN_OPACITY_STEP))));
       } else if (isTauri()) {
         zoomUp.current = event.deltaY < 0;
@@ -123,6 +130,63 @@ export function Pin() {
       node.removeEventListener("wheel", onWheel);
       if (zoomRaf.current) cancelAnimationFrame(zoomRaf.current);
     };
+  }, [painted]);
+
+  async function handleSavePin() {
+    const id = idRef.current;
+    if (!id) return;
+    const filename = formatFilename(settingsRef.current.filenameTemplate, {
+      width: sizeRef.current.w || 1,
+      height: sizeRef.current.h || 1,
+    });
+    if (settingsRef.current.quickSave && settingsRef.current.saveDir.trim() && isTauri()) {
+      await savePin(id, "");
+      return;
+    }
+    if (!isTauri()) {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) return;
+      await quickSavePng(new Uint8Array(await blob.arrayBuffer()), filename);
+      return;
+    }
+    const dest = await pickSavePath(filename);
+    if (dest) await savePin(id, dest);
+  }
+
+  useEffect(() => {
+    if (!painted) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w")) {
+        event.preventDefault();
+        void closePin();
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "c") {
+        event.preventDefault();
+        void copyPin(idRef.current);
+      } else if (key === "s") {
+        event.preventDefault();
+        void handleSavePin();
+      } else if (key === "0") {
+        event.preventDefault();
+        scaleRef.current = 1;
+        if (isTauri()) void pinZoom(1);
+      } else if (key === "=" || key === "+") {
+        event.preventDefault();
+        scaleRef.current = clampScale(scaleRef.current * 1.1);
+        if (isTauri()) void pinZoom(scaleRef.current);
+      } else if (key === "-") {
+        event.preventDefault();
+        scaleRef.current = clampScale(scaleRef.current / 1.1);
+        if (isTauri()) void pinZoom(scaleRef.current);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [painted]);
 
   useEffect(() => {
@@ -170,6 +234,10 @@ export function Pin() {
       {menu && (
         <div className="pin-menu">
           <button onClick={() => { setMenu(false); void copyPin(idRef.current); }}>{t("copy")}</button>
+          <button onClick={() => { setMenu(false); void handleSavePin(); }}>{t("save")}</button>
+          {isTauri() && <button onClick={() => { setMenu(false); void editPin(idRef.current); }}>{t("annotate")}</button>}
+          {isTauri() && <button onClick={() => { setMenu(false); scaleRef.current = 1; void pinZoom(1); }}>100%</button>}
+          {isTauri() && <button onClick={() => { setMenu(false); void closeAllPins(); }}>{t("closeAllPins")}</button>}
           <button onClick={() => { setMenu(false); void closePin(); }}>{t("cancel")}</button>
         </div>
       )}

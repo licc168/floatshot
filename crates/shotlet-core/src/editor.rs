@@ -28,6 +28,16 @@ pub fn from_history(root: &Path, id: &str) -> Result<EditorSession, String> {
     })
 }
 
+pub fn from_file(path: String, width: u32, height: u32) -> EditorSession {
+    EditorSession {
+        record_id: None,
+        path,
+        width,
+        height,
+        document: "[]".into(),
+    }
+}
+
 pub fn from_scroll(result: ScrollResult) -> (EditorSession, EditorView) {
     let view = EditorView {
         record_id: None,

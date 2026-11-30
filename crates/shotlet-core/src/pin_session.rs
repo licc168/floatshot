@@ -207,6 +207,15 @@ pub fn groups(state: &AppState) -> HashMap<String, u8> {
         .collect()
 }
 
+pub fn active_labels(state: &AppState) -> Vec<String> {
+    book(state)
+        .slots
+        .iter()
+        .filter(|(_, slot)| matches!(slot.phase, PinPhase::Assigned | PinPhase::Shown))
+        .map(|(label, _)| label.clone())
+        .collect()
+}
+
 /// Window rectangle centered on `center`, grown from the scale-1 cut.
 pub fn zoomed_frame(content_w: u32, content_h: u32, scale: f64, center_x: i32, center_y: i32, glow: i32) -> PinFrame {
     let scale = if scale.is_finite() { scale.clamp(0.2, 4.0) } else { 1.0 };

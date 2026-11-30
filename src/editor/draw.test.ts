@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { highlightFill, previewScale, screenCssSize } from "./draw.ts";
+import { colorWithAlpha, highlightFill, inkOn, isDarkHex, mosaicGridStart, previewScale, screenCssSize } from "./draw.ts";
 
 test("highlight uses the chosen color at marker opacity", () => {
   assert.equal(highlightFill("#ef4444"), "rgba(239, 68, 68, 0.38)");
@@ -28,7 +28,24 @@ test("unknown layout keeps the photo at full resolution", () => {
   assert.equal(previewScale(2560, 1440, 0, 0, 1.5), 1);
 });
 
+test("a light badge uses dark digits", () => {
+  assert.equal(inkOn("#f59e0b"), "#111111");
+  assert.equal(inkOn("#ef4444"), "#ffffff");
+});
+
+test("mosaic tiles stay locked to the screenshot grid", () => {
+  assert.equal(mosaicGridStart(23, 0, 10), 20);
+  assert.equal(mosaicGridStart(3, -5, 10), -5);
+  assert.equal(mosaicGridStart(8, 0, 10), 0);
+});
+
 test("the frozen frame is sized so one photo pixel is one device pixel", () => {
   assert.deepEqual(screenCssSize(2880, 1800, 1.5), { width: 1920, height: 1200 });
   assert.deepEqual(screenCssSize(1920, 1080, 1), { width: 1920, height: 1080 });
+});
+
+test("translucent fill and frosted text card luminance helpers", () => {
+  assert.equal(colorWithAlpha("#ef4444", 0.22), "rgba(239, 68, 68, 0.22)");
+  assert.equal(isDarkHex("#111827"), true);
+  assert.equal(isDarkHex("#ffffff"), false);
 });

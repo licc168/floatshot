@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { commitHistoryRaw, copyFile, copyPngRaw, currentEditor, loadImage, ocrPng, pickSavePath, pinPngBase64, updateHistoryRaw, writePng } from "../api";
+import { commitHistoryRaw, copyFile, copyPngRaw, currentEditor, isTauri, loadImage, ocrPng, pickSavePath, pinPngBase64, quickSavePng, updateHistoryRaw, writePng } from "../api";
 import { Annotator } from "../editor/Annotator";
 import { rotateLayer, type Layer } from "../editor/model";
 import { useI18n } from "../i18n";
+import { formatFilename } from "../lib/filename";
 import type { Rect } from "../lib/selection";
 
 export function Editor() {
-  const { t } = useI18n();
+  const { t, settings } = useI18n();
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [recordId, setRecordId] = useState<string | null>(new URLSearchParams(location.search).get("id"));
   const [documentText, setDocumentText] = useState("[]");
@@ -89,8 +90,16 @@ export function Editor() {
           : await commitHistoryRaw(body, pngBytes, baseBytes);
         if (!recordId) setRecordId(item.id);
         if (action === "save") {
-          const dest = await pickSavePath(`${item.name}.png`);
-          if (dest) await writePng(pngBytes, dest);
+          const filename = formatFilename(settings.filenameTemplate, {
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          });
+          if (settings.quickSave && settings.saveDir.trim() && isTauri()) {
+            await quickSavePng(pngBytes, filename);
+          } else {
+            const dest = await pickSavePath(filename);
+            if (dest) await writePng(pngBytes, dest);
+          }
         }
         if (action === "pin") await pinPngBase64(png, 120, 120);
         return ocrText;

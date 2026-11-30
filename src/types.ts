@@ -4,12 +4,19 @@ export type Settings = {
   captureShortcut: string;
   captureCopyShortcut: string;
   windowShortcut: string;
+  repeatShortcut: string;
   pinShortcut: string;
   hidePinsShortcut: string;
   pinGroupShortcut: string;
   historyShortcut: string;
   copyLatestShortcut: string;
   storageDir: string;
+  saveDir: string;
+  filenameTemplate: string;
+  quickSave: boolean;
+  previewCard: boolean;
+  previewCorner: string;
+  defaultBeautify: string;
   aiProvider: string;
   aiEndpoint: string;
   aiApiKey: string;
@@ -95,12 +102,19 @@ export const defaultSettings: Settings = {
   captureShortcut: "F1",
   captureCopyShortcut: "Control+F1",
   windowShortcut: "Shift+F1",
+  repeatShortcut: "Alt+F1",
   pinShortcut: "F3",
   hidePinsShortcut: "Shift+F3",
   pinGroupShortcut: "Control+F3",
   historyShortcut: "Super+Shift+KeyH",
   copyLatestShortcut: "",
   storageDir: "",
+  saveDir: "",
+  filenameTemplate: "Shotlet_{datetime}_{width}x{height}",
+  quickSave: false,
+  previewCard: true,
+  previewCorner: "br",
+  defaultBeautify: "",
   aiProvider: "deepseek",
   aiEndpoint: "https://api.deepseek.com/v1",
   aiApiKey: "",

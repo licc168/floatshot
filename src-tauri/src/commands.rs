@@ -174,6 +174,8 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutState) {
         spawn_launch(app, "copy");
     } else if shortcut::same(&incoming, &settings.window_shortcut) {
         spawn_launch(app, "window");
+    } else if shortcut::same(&incoming, &settings.repeat_shortcut) {
+        spawn_launch(app, "repeat");
     } else if shortcut::same(&incoming, &settings.pin_shortcut) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -319,7 +321,7 @@ fn retry_shortcuts(app: AppHandle, mut failed: Vec<String>) {
     let _ = app.emit("capture-error", message);
 }
 
-pub(crate) fn shortcut_values(settings: &Settings) -> [&str; 8] {
+pub(crate) fn shortcut_values(settings: &Settings) -> [&str; 9] {
     shortcut::values(settings)
 }
 
@@ -849,15 +851,221 @@ pub fn pin_history(app: AppHandle, id: String, document: String) -> Result<(), S
 #[tauri::command]
 pub async fn copy_capture_region(app: AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
     let root = storage(&app)?;
+    let show_preview = ui::read_settings(&app).map(|s| s.preview_card).unwrap_or(true);
     let state_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let (png, w, h) = tauri::async_runtime::spawn_blocking(move || {
         let state = state_app.state::<AppState>();
-        library::copy_capture_region(&state, &root, x, y, width, height)
+        library::copy_capture_region_with_preview(&state, &root, x, y, width, height)
     })
     .await
     .map_err(err)??;
+    if show_preview {
+        library::set_preview(
+            app.state::<AppState>().inner(),
+            None,
+            None,
+            png.clone(),
+            png,
+            "[]".into(),
+            w,
+            h,
+            "copy".into(),
+            None,
+        );
+        ui::show_preview_card(&app);
+    }
     let _ = app.emit("capture-error", "已复制截图");
     Ok(())
+}
+
+#[tauri::command]
+pub fn remember_capture_region(state: State<AppState>, screen_x: i32, screen_y: i32, x: i32, y: i32, width: u32, height: u32) {
+    capture_session::remember_region(&state, screen_x, screen_y, x, y, width, height);
+}
+
+fn header_base64_utf8(headers: &tauri::http::HeaderMap, name: &str) -> String {
+    use base64::Engine;
+    let Some(raw) = headers.get(name).and_then(|value| value.to_str().ok()) else {
+        return String::new();
+    };
+    base64::engine::general_purpose::STANDARD
+        .decode(raw)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn quick_save_png_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.to_vec(),
+        _ => return Err("expected raw PNG bytes".into()),
+    };
+    let filename = header_base64_utf8(request.headers(), "x-save-name");
+    let save_dir = ui::read_settings(&app)?.save_dir;
+    if save_dir.trim().is_empty() {
+        return Err("未设置快速保存目录".into());
+    }
+    let _ = app.asset_protocol_scope().allow_directory(PathBuf::from(&save_dir), true);
+    let dir = PathBuf::from(save_dir);
+    let saved = tauri::async_runtime::spawn_blocking(move || library::quick_save_png(&dir, &filename, &bytes))
+        .await
+        .map_err(err)??;
+    Ok(saved.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn close_all_pins(app: AppHandle) {
+    ui::close_all_pins(&app);
+}
+
+#[tauri::command]
+pub async fn edit_pin(app: AppHandle, id: String) -> Result<(), String> {
+    let state_app = app.clone();
+    let (path, w, h) = tauri::async_runtime::spawn_blocking(move || {
+        library::materialize_pin_file(state_app.state::<AppState>().inner(), &id)
+    })
+    .await
+    .map_err(err)??;
+    editor::store(&app.state::<AppState>(), editor::from_file(path, w, h))?;
+    ui::open_editor(&app)
+}
+
+#[tauri::command]
+pub async fn save_pin(app: AppHandle, id: String, dest: String) -> Result<String, String> {
+    let state_app = app.clone();
+    let (bytes, w, h) = tauri::async_runtime::spawn_blocking(move || {
+        library::pin_png_bytes(state_app.state::<AppState>().inner(), &id)
+    })
+    .await
+    .map_err(err)??;
+    if dest.trim().is_empty() {
+        let save_dir = ui::read_settings(&app)?.save_dir;
+        if save_dir.trim().is_empty() {
+            return Err("未设置快速保存目录".into());
+        }
+        let dir = PathBuf::from(save_dir);
+        let name = format!("Shotlet_pin_{w}x{h}.png");
+        let saved = tauri::async_runtime::spawn_blocking(move || library::quick_save_png(&dir, &name, &bytes))
+            .await
+            .map_err(err)??;
+        return Ok(saved.to_string_lossy().to_string());
+    }
+    let path = PathBuf::from(&dest);
+    tauri::async_runtime::spawn_blocking(move || library::write_png_bytes(&bytes, &path))
+        .await
+        .map_err(err)??;
+    Ok(dest)
+}
+
+#[tauri::command]
+pub fn show_preview_card_raw(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    if !ui::read_settings(&app).map(|s| s.preview_card).unwrap_or(true) {
+        return Ok(());
+    }
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.to_vec(),
+        _ => return Err("expected raw PNG bytes".into()),
+    };
+    let headers = request.headers();
+    let action = headers
+        .get("x-preview-action")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("copy")
+        .to_string();
+    let w = header_f64(headers, "x-preview-w").round().max(1.0) as u32;
+    let h = header_f64(headers, "x-preview-h").round().max(1.0) as u32;
+    let id = headers
+        .get("x-preview-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let saved = header_base64_utf8(headers, "x-preview-saved");
+    let doc = header_base64_utf8(headers, "x-preview-doc");
+    library::set_preview(
+        app.state::<AppState>().inner(),
+        id,
+        None,
+        bytes.clone(),
+        bytes,
+        if doc.is_empty() { "[]".into() } else { doc },
+        w,
+        h,
+        action,
+        if saved.is_empty() { None } else { Some(saved) },
+    );
+    ui::show_preview_card(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn current_preview(state: State<AppState>) -> Option<shotlet_core::state::PreviewCardView> {
+    library::current_preview(&state)
+}
+
+#[tauri::command(async)]
+pub fn preview_card_png(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
+    let bytes = library::preview_png_bytes(&state)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn hide_preview_card(app: AppHandle) {
+    ui::hide_preview_card(&app);
+}
+
+#[tauri::command]
+pub async fn edit_preview_card(app: AppHandle) -> Result<(), String> {
+    ui::hide_preview_card(&app);
+    let root = storage(&app)?;
+    let state_app = app.clone();
+    let session = tauri::async_runtime::spawn_blocking(move || {
+        library::preview_to_editor_session(state_app.state::<AppState>().inner(), &root)
+    })
+    .await
+    .map_err(err)??;
+    editor::store(&app.state::<AppState>(), session)?;
+    ui::open_editor(&app)
+}
+
+#[tauri::command]
+pub async fn pin_preview_card(app: AppHandle) -> Result<(), String> {
+    ui::hide_preview_card(&app);
+    let state_app = app.clone();
+    let image = tauri::async_runtime::spawn_blocking(move || {
+        library::preview_pin_image(state_app.state::<AppState>().inner())
+    })
+    .await
+    .map_err(err)??;
+    let width = image.width();
+    let height = image.height();
+    let root = storage(&app)?;
+    let wait = ui::open_memory(&app, root, image, 120, 120, width, height)?;
+    reveal_pin_in_background(wait);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn save_preview_card(app: AppHandle, dest: String) -> Result<String, String> {
+    let bytes = library::preview_png_bytes(&app.state::<AppState>())?;
+    if dest.trim().is_empty() {
+        let save_dir = ui::read_settings(&app)?.save_dir;
+        if save_dir.trim().is_empty() {
+            return Err("未设置快速保存目录".into());
+        }
+        let dir = PathBuf::from(save_dir);
+        let name = format!("Shotlet_{}.png", chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"));
+        let saved = tauri::async_runtime::spawn_blocking(move || library::quick_save_png(&dir, &name, &bytes))
+            .await
+            .map_err(err)??;
+        return Ok(saved.to_string_lossy().to_string());
+    }
+    let path = PathBuf::from(&dest);
+    tauri::async_runtime::spawn_blocking(move || library::write_png_bytes(&bytes, &path))
+        .await
+        .map_err(err)??;
+    Ok(dest)
 }
 
 pub async fn pin_clipboard_now(app: &AppHandle) -> Result<(), String> {

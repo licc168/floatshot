@@ -2,10 +2,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::capture;
-use crate::state::AppState;
+use crate::state::{AppState, LastRegion};
 use crate::util::err;
 
-pub use crate::capture::{FreezeShot, FrozenCapture, LaterMonitor, ScreenImage};
+pub use crate::capture::{FreezeShot, FrozenCapture, LaterMonitor, PresetRect, ScreenImage};
 
 pub struct StagedCapture {
     pub frozen: FrozenCapture,
@@ -64,15 +64,62 @@ pub fn append_screens(state: &AppState, epoch: u64, generation: u64, extra: Vec<
     Some((frozen.clone(), from))
 }
 
+pub fn remember_region(state: &AppState, screen_x: i32, screen_y: i32, x: i32, y: i32, w: u32, h: u32) {
+    if w < 4 || h < 4 {
+        return;
+    }
+    if let Ok(mut slot) = state.last_region.lock() {
+        *slot = Some(LastRegion {
+            screen_x,
+            screen_y,
+            rect: PresetRect {
+                x: x.max(0),
+                y: y.max(0),
+                w,
+                h,
+            },
+        });
+    }
+}
+
+pub fn last_region(state: &AppState) -> Option<LastRegion> {
+    state.last_region.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn clamp_preset(rect: PresetRect, max_w: u32, max_h: u32) -> Option<PresetRect> {
+    if max_w < 4 || max_h < 4 || rect.w < 4 || rect.h < 4 {
+        return None;
+    }
+    let w = rect.w.min(max_w);
+    let h = rect.h.min(max_h);
+    let max_x = max_w.saturating_sub(w) as i32;
+    let max_y = max_h.saturating_sub(h) as i32;
+    Some(PresetRect {
+        x: rect.x.clamp(0, max_x),
+        y: rect.y.clamp(0, max_y),
+        w,
+        h,
+    })
+}
+
 /// Accept the shot when this launch is still the latest one.
 /// Follow stays off until the shell has shown the overlay windows.
 pub fn stage(state: &AppState, epoch: u64, mut frozen: FrozenCapture, mode: &str) -> Result<Option<StagedCapture>, String> {
     if !is_current(state, epoch) {
         return Ok(None);
     }
+    if mode == "repeat" && frozen.preset.is_none() {
+        if let Some(last) = last_region(state) {
+            if last.screen_x == frozen.origin_x && last.screen_y == frozen.origin_y {
+                frozen.preset = clamp_preset(last.rect, frozen.width, frozen.height);
+            } else {
+                frozen.preset = clamp_preset(last.rect, frozen.width, frozen.height);
+            }
+        }
+    }
     let generation = state.overlay_generation.fetch_add(1, Ordering::Relaxed) + 1;
     frozen.generation = generation;
-    let follow = mode != "window" || frozen.preset.is_none();
+    let follow = (mode != "window" && mode != "repeat") || frozen.preset.is_none();
     state.capture.lock().map(|mut slot| *slot = Some(frozen.clone())).map_err(err)?;
     Ok(Some(StagedCapture { frozen, follow, generation }))
 }
@@ -246,6 +293,19 @@ mod tests {
         assert_eq!(from, 0);
         assert_eq!(frozen.screens.len(), 1);
         assert_eq!(frozen.screens[0].path, "other");
+    }
+
+    #[test]
+    fn repeat_mode_restores_and_clamps_last_region() {
+        let state = state();
+        super::remember_region(&state, 0, 0, 12, 14, 20, 20);
+        let epoch = begin(&state);
+        let Some(staged) = stage(&state, epoch, shot(None), "repeat").unwrap() else {
+            panic!("stage dropped the repeat launch");
+        };
+        assert!(!staged.follow);
+        let preset = staged.frozen.preset.expect("preset should be restored");
+        assert_eq!((preset.x, preset.y, preset.w, preset.h), (0, 0, 10, 10));
     }
 
     #[test]

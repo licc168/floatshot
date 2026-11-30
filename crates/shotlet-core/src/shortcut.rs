@@ -3,11 +3,12 @@ pub use crate::settings::Settings;
 use crate::state::AppState;
 use crate::util::err;
 
-pub fn values(settings: &Settings) -> [&str; 8] {
+pub fn values(settings: &Settings) -> [&str; 9] {
     [
         settings.capture_shortcut.as_str(),
         settings.capture_copy_shortcut.as_str(),
         settings.window_shortcut.as_str(),
+        settings.repeat_shortcut.as_str(),
         settings.pin_shortcut.as_str(),
         settings.hide_pins_shortcut.as_str(),
         settings.pin_group_shortcut.as_str(),

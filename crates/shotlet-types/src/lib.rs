@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_CAPTURE_SHORTCUT: &str = "F1";
 pub const DEFAULT_CAPTURE_COPY_SHORTCUT: &str = "Control+F1";
 pub const DEFAULT_WINDOW_SHORTCUT: &str = "Shift+F1";
+pub const DEFAULT_REPEAT_SHORTCUT: &str = "Alt+F1";
 pub const DEFAULT_PIN_SHORTCUT: &str = "F3";
 pub const DEFAULT_HIDE_PINS_SHORTCUT: &str = "Shift+F3";
 pub const DEFAULT_PIN_GROUP_SHORTCUT: &str = "Control+F3";
@@ -14,6 +15,7 @@ pub const DEFAULT_HISTORY_SHORTCUT: &str = "Super+Shift+KeyH";
 fn default_capture() -> String { DEFAULT_CAPTURE_SHORTCUT.into() }
 fn default_capture_copy() -> String { DEFAULT_CAPTURE_COPY_SHORTCUT.into() }
 fn default_window() -> String { DEFAULT_WINDOW_SHORTCUT.into() }
+fn default_repeat() -> String { DEFAULT_REPEAT_SHORTCUT.into() }
 fn default_pin() -> String { DEFAULT_PIN_SHORTCUT.into() }
 fn default_hide_pins() -> String { DEFAULT_HIDE_PINS_SHORTCUT.into() }
 fn default_pin_group() -> String { DEFAULT_PIN_GROUP_SHORTCUT.into() }
@@ -21,6 +23,9 @@ fn default_history() -> String { DEFAULT_HISTORY_SHORTCUT.into() }
 fn default_ai_provider() -> String { "deepseek".into() }
 fn default_ai_endpoint() -> String { "https://api.deepseek.com/v1".into() }
 fn default_ai_model() -> String { "deepseek-v4-flash".into() }
+fn default_filename_template() -> String { "Shotlet_{datetime}_{width}x{height}".into() }
+fn default_preview_card() -> bool { true }
+fn default_preview_corner() -> String { "br".into() }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +101,8 @@ pub struct Settings {
     pub capture_copy_shortcut: String,
     #[serde(default = "default_window")]
     pub window_shortcut: String,
+    #[serde(default = "default_repeat")]
+    pub repeat_shortcut: String,
     #[serde(default = "default_pin")]
     pub pin_shortcut: String,
     #[serde(default = "default_hide_pins")]
@@ -107,6 +114,18 @@ pub struct Settings {
     #[serde(default)]
     pub copy_latest_shortcut: String,
     pub storage_dir: String,
+    #[serde(default)]
+    pub save_dir: String,
+    #[serde(default = "default_filename_template")]
+    pub filename_template: String,
+    #[serde(default)]
+    pub quick_save: bool,
+    #[serde(default = "default_preview_card")]
+    pub preview_card: bool,
+    #[serde(default = "default_preview_corner")]
+    pub preview_corner: String,
+    #[serde(default)]
+    pub default_beautify: String,
     #[serde(default = "default_ai_provider")]
     pub ai_provider: String,
     #[serde(default = "default_ai_endpoint")]
@@ -125,12 +144,19 @@ impl Default for Settings {
             capture_shortcut: default_capture(),
             capture_copy_shortcut: default_capture_copy(),
             window_shortcut: default_window(),
+            repeat_shortcut: default_repeat(),
             pin_shortcut: default_pin(),
             hide_pins_shortcut: default_hide_pins(),
             pin_group_shortcut: default_pin_group(),
             history_shortcut: default_history(),
             copy_latest_shortcut: String::new(),
             storage_dir: String::new(),
+            save_dir: String::new(),
+            filename_template: default_filename_template(),
+            quick_save: false,
+            preview_card: default_preview_card(),
+            preview_corner: default_preview_corner(),
+            default_beautify: String::new(),
             ai_provider: default_ai_provider(),
             ai_endpoint: default_ai_endpoint(),
             ai_api_key: String::new(),

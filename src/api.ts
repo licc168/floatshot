@@ -82,6 +82,18 @@ export async function copyCaptureRegion(x: number, y: number, width: number, hei
   await call("copy_capture_region", { x, y, width, height });
 }
 
+export async function rememberCaptureRegion(
+  screenX: number,
+  screenY: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  if (!isTauri()) return;
+  await call("remember_capture_region", { screenX, screenY, x, y, width, height });
+}
+
 export async function overlayReady(generation: number, cursor = true): Promise<void> {
   if (!isTauri()) return;
   await call("overlay_ready", { generation, cursor });
@@ -314,6 +326,89 @@ export async function copyPngRaw(data: string, bytes: Uint8Array<ArrayBuffer>): 
     return;
   }
   await invoke("copy_png_raw", bytes);
+}
+
+export async function quickSavePng(bytes: Uint8Array<ArrayBuffer>, filename: string): Promise<string> {
+  if (!isTauri()) return filename;
+  return invoke<string>("quick_save_png_raw", bytes, {
+    headers: {
+      "x-save-name": base64Utf8(filename),
+    },
+  });
+}
+
+export async function showPreviewCardRaw(
+  bytes: Uint8Array<ArrayBuffer>,
+  opts: { action: "copy" | "save"; width: number; height: number; id?: string; savedPath?: string; document?: string },
+): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("show_preview_card_raw", bytes, {
+    headers: {
+      "x-preview-action": opts.action,
+      "x-preview-w": String(Math.round(opts.width)),
+      "x-preview-h": String(Math.round(opts.height)),
+      "x-preview-id": opts.id ?? "",
+      "x-preview-saved": base64Utf8(opts.savedPath ?? ""),
+      "x-preview-doc": base64Utf8(opts.document ?? "[]"),
+    },
+  });
+}
+
+export type PreviewCardInfo = {
+  id: string | null;
+  file: string | null;
+  width: number;
+  height: number;
+  action: string;
+  savedPath: string | null;
+  hasDocument: boolean;
+};
+
+export async function currentPreviewCard(): Promise<PreviewCardInfo | null> {
+  if (!isTauri()) return null;
+  return call<PreviewCardInfo | null>("current_preview");
+}
+
+export async function previewCardPng(): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!isTauri()) return null;
+  const bytes = await call<ArrayBuffer | Uint8Array>("preview_card_png");
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return raw.buffer instanceof ArrayBuffer ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : new Uint8Array(raw);
+}
+
+export async function hidePreviewCard(): Promise<void> {
+  if (!isTauri()) return;
+  await call("hide_preview_card");
+}
+
+export async function editPreviewCard(): Promise<void> {
+  if (!isTauri()) return;
+  await call("edit_preview_card");
+}
+
+export async function pinPreviewCard(): Promise<void> {
+  if (!isTauri()) return;
+  await call("pin_preview_card");
+}
+
+export async function savePreviewCard(dest: string): Promise<void> {
+  if (!isTauri()) return;
+  await call("save_preview_card", { dest });
+}
+
+export async function editPin(id: string): Promise<void> {
+  if (!isTauri()) return;
+  await call("edit_pin", { id });
+}
+
+export async function savePin(id: string, dest: string): Promise<void> {
+  if (!isTauri()) return;
+  await call("save_pin", { id, dest });
+}
+
+export async function closeAllPins(): Promise<void> {
+  if (!isTauri()) return;
+  await call("close_all_pins");
 }
 
 export async function copyAnnotated(png: string, base: string, document: string): Promise<void> {

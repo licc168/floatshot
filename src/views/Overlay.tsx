@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Annotator } from "../editor/Annotator";
-import { aimOverlay, cancelCapture, commitHistory, commitHistoryRaw, copyAnnotatedRaw, copyCaptureRegion, copyPngBase64, copyPngRaw, currentCapture, isTauri, loadFrozen, ocrPng, onEvent, openRecording, overlayReady, pinAnnotated, pinAnnotatedRgba, pinCaptureRegion, pinHistory, pickSavePath, scrollCapture, setOverlayFollow, waitPreviewFrame, writePng, type ShotImage } from "../api";
+import { aimOverlay, cancelCapture, commitHistory, commitHistoryRaw, copyAnnotatedRaw, copyCaptureRegion, copyPngBase64, copyPngRaw, currentCapture, isTauri, loadFrozen, ocrPng, onEvent, openRecording, overlayReady, pinAnnotated, pinAnnotatedRgba, pinCaptureRegion, pinHistory, pickSavePath, quickSavePng, rememberCaptureRegion, scrollCapture, setOverlayFollow, showPreviewCardRaw, waitPreviewFrame, writePng, type ShotImage } from "../api";
 import { screenCssSize } from "../editor/draw";
 import { useI18n } from "../i18n";
-import { clampRect, contains, isDragGlitch, normalize, square, type Rect } from "../lib/selection";
+import { formatFilename } from "../lib/filename";
+import { clampRect, contains, fromCenter, hexToRgbString, isDragGlitch, normalize, panRect, square, type Rect } from "../lib/selection";
 import type { FrozenCapture, ScreenImage, WindowInfo } from "../types";
 
 function overlaySlot(): number {
@@ -27,29 +28,49 @@ function isCursorScreen(capture: FrozenCapture, screen: ScreenImage): boolean {
 }
 
 export function Overlay() {
-  const { t } = useI18n();
+  const { t, settings } = useI18n();
   const [capture, setCapture] = useState<FrozenCapture | null>(null);
   const [image, setImage] = useState<ShotImage | null>(null);
   const [selection, setSelection] = useState<Rect | null>(null);
   const [hover, setHover] = useState(0);
   const [draft, setDraft] = useState<Rect | null>(null);
-  const [cursor, setCursor] = useState<{ x: number; y: number; hex: string } | null>(null);
+  const [hoveredWin, setHoveredWin] = useState<WindowInfo | null>(null);
+  const [pointerActive, setPointerActive] = useState(false);
+  const [loupeVisible, setLoupeVisible] = useState(true);
+  const [snapDisabled, setSnapDisabled] = useState(false);
+  const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const stageRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; moved: boolean; lx: number; ly: number } | null>(null);
+  const stageRectRef = useRef<DOMRect | null>(null);
+  const drag = useRef<{ x: number; y: number; moved: boolean; lx: number; ly: number; lastPan: { x: number; y: number } | null } | null>(null);
   const stopDragListen = useRef<(() => void) | null>(null);
   const draftRef = useRef<Rect | null>(null);
   const copying = useRef(false);
   const scrolling = useRef(false);
   const loupeRef = useRef<HTMLCanvasElement>(null);
+  const loupeHostRef = useRef<HTMLDivElement>(null);
+  const loupeLabelRef = useRef<HTMLSpanElement>(null);
+  const crossXRef = useRef<HTMLDivElement>(null);
+  const crossYRef = useRef<HTMLDivElement>(null);
   const raf = useRef(0);
   const pendingPoint = useRef<{ x: number; y: number } | null>(null);
+  const cursorRef = useRef<{ x: number; y: number; hex: string } | null>(null);
   const sampleRef = useRef<HTMLCanvasElement | null>(null);
   const ownsFollow = useRef(false);
   const aimAt = useRef(0);
   const endDrag = useRef<() => void>(() => {});
+  const spaceHeld = useRef(false);
+  const altHeld = useRef(false);
+  const modHeld = useRef(false);
+  const toastTimer = useRef(0);
   const [armed, setArmed] = useState(false);
   const slot = overlaySlot();
+
+  function showToast(message: string) {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 1400);
+  }
 
   function updateDraft(next: Rect | null) {
     draftRef.current = next;
@@ -74,7 +95,9 @@ export function Overlay() {
       stopDragListen.current?.();
       stopDragListen.current = null;
       setDraft(null);
-      setCursor(null);
+      cursorRef.current = null;
+      setPointerActive(false);
+      setHoveredWin(null);
       setCapture(null);
       setImage(null);
       setSelection(null);
@@ -100,10 +123,18 @@ export function Overlay() {
       }
       if (generation === seen) return;
       seen = generation;
+      // The overlay webview is reused; a modifier released while it was hidden
+      // never delivers keyup, so start every capture with clean key state.
+      spaceHeld.current = false;
+      altHeld.current = false;
+      modHeld.current = false;
+      setSnapDisabled(false);
       drag.current = null;
       draftRef.current = null;
       setDraft(null);
-      setCursor(null);
+      cursorRef.current = null;
+      setPointerActive(false);
+      setHoveredWin(null);
       const cursorScreen = isCursorScreen(frozen, screen);
       ownsFollow.current = cursorScreen;
       setArmed(cursorScreen);
@@ -158,7 +189,9 @@ export function Overlay() {
       if (typeof next !== "boolean") return;
       setArmed(next);
       if (!next) {
-        setCursor(null);
+        cursorRef.current = null;
+        setPointerActive(false);
+        setHoveredWin(null);
         endDrag.current();
       }
     }).then((stop) => {
@@ -177,16 +210,80 @@ export function Overlay() {
   }, []);
 
   useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.repeat) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const syncRect = () => {
+      stageRectRef.current = stage.getBoundingClientRect();
+    };
+    syncRect();
+    const observer = new ResizeObserver(syncRect);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [capture, image, selection]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.code === "Space") spaceHeld.current = true;
+      if (event.key === "Alt") altHeld.current = true;
+      if (event.key === "Control" || event.key === "Meta") {
+        modHeld.current = true;
+        setSnapDisabled(true);
+      }
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
-      event.preventDefault();
-      void cancelCapture();
+      if (event.key === "Escape" && !event.repeat) {
+        event.preventDefault();
+        void cancelCapture();
+        return;
+      }
+      if (selection || !image) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        setSelection({ x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight });
+        return;
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        const lower = event.key.toLowerCase();
+        if (lower === "l") {
+          event.preventDefault();
+          setLoupeVisible((value) => !value);
+          return;
+        }
+        if (lower === "c" && cursorRef.current) {
+          event.preventDefault();
+          const value = event.shiftKey ? hexToRgbString(cursorRef.current.hex) : cursorRef.current.hex.toUpperCase();
+          void navigator.clipboard.writeText(value).catch(() => undefined);
+          showToast(`${t("colorCopied")} ${value}`);
+        }
+      }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.code === "Space") {
+        spaceHeld.current = false;
+        if (drag.current) drag.current.lastPan = null;
+      }
+      if (event.key === "Alt") altHeld.current = false;
+      if (event.key === "Control" || event.key === "Meta") {
+        modHeld.current = false;
+        setSnapDisabled(false);
+      }
+    }
+    function onBlur() {
+      spaceHeld.current = false;
+      altHeld.current = false;
+      modHeld.current = false;
+      setSnapDisabled(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.clearTimeout(toastTimer.current);
+    };
+  }, [selection, image]);
 
   const picking = selection == null;
   useEffect(() => {
@@ -201,10 +298,16 @@ export function Overlay() {
     void overlayReady(capture.generation ?? 0, screen ? isCursorScreen(capture, screen) : false);
   }, [capture, image, error]);
 
-  function toImage(event: { clientX: number; clientY: number }) {
+  function stageBounds(): DOMRect | null {
     const stage = stageRef.current;
-    if (!stage || !image) return { x: 0, y: 0 };
-    const rect = stage.getBoundingClientRect();
+    if (!stage) return null;
+    if (!stageRectRef.current) stageRectRef.current = stage.getBoundingClientRect();
+    return stageRectRef.current;
+  }
+
+  function toImage(event: { clientX: number; clientY: number }) {
+    const rect = stageBounds();
+    if (!rect || !image || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
     return {
       x: ((event.clientX - rect.left) / rect.width) * image.naturalWidth,
       y: ((event.clientY - rect.top) / rect.height) * image.naturalHeight,
@@ -223,10 +326,10 @@ export function Overlay() {
       .sort((a, b) => a.z - b.z);
   }
 
-  function windowUnder(x: number, y: number): WindowInfo | null {
+  function windowUnder(x: number, y: number, hoverIndex = hover): WindowInfo | null {
     const windows = windowsAt(x, y);
     if (!windows.length) return null;
-    const index = ((hover % windows.length) + windows.length) % windows.length;
+    const index = ((hoverIndex % windows.length) + windows.length) % windows.length;
     return windows[index] ?? null;
   }
 
@@ -252,21 +355,62 @@ export function Overlay() {
     return `#${[pixel[0], pixel[1], pixel[2]].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
   }
 
-  function paintLoupe(point: { x: number; y: number }) {
-    setCursor({ ...point, hex: sampleHex(point) });
-  }
-
-  useEffect(() => {
+  function paintLoupe(point: { x: number; y: number }, hoverIndex = hover) {
+    if (!image) return;
+    const hex = sampleHex(point);
+    cursorRef.current = { ...point, hex };
+    if (!pointerActive) setPointerActive(true);
+    const bounds = stageBounds();
+    if (bounds && bounds.width > 0 && bounds.height > 0) {
+      const px = (point.x / image.naturalWidth) * bounds.width;
+      const py = (point.y / image.naturalHeight) * bounds.height;
+      if (crossXRef.current) crossXRef.current.style.transform = `translate3d(0, ${py}px, 0)`;
+      if (crossYRef.current) crossYRef.current.style.transform = `translate3d(${px}px, 0, 0)`;
+      if (loupeHostRef.current) {
+        const boxW = 132;
+        const boxH = 148;
+        let lx = px + 18;
+        let ly = py + 18;
+        if (lx + boxW > bounds.width - 8) lx = px - boxW - 18;
+        if (ly + boxH > bounds.height - 8) ly = py - boxH - 18;
+        loupeHostRef.current.style.transform = `translate3d(${Math.max(8, lx)}px, ${Math.max(8, ly)}px, 0)`;
+      }
+    }
+    if (loupeLabelRef.current) {
+      loupeLabelRef.current.textContent = `${Math.round(point.x)}, ${Math.round(point.y)}  ${hex.toUpperCase()}`;
+    }
     const loupe = loupeRef.current;
-    if (!loupe || !image || !cursor) return;
-    const ctx = loupe.getContext("2d");
-    if (!ctx) return;
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, 120, 120);
-    ctx.drawImage(image, cursor.x - 8, cursor.y - 8, 16, 16, 0, 0, 120, 120);
-    ctx.strokeStyle = "#3ddc97";
-    ctx.strokeRect(56, 56, 8, 8);
-  }, [cursor, image]);
+    const ctx = loupe?.getContext("2d");
+    if (ctx) {
+      const cells = 15;
+      const cell = 8;
+      const size = cells * cell;
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(image, point.x - 7, point.y - 7, cells, cells, 0, 0, size, size);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let index = 1; index < cells; index += 1) {
+        ctx.moveTo(index * cell + 0.5, 0);
+        ctx.lineTo(index * cell + 0.5, size);
+        ctx.moveTo(0, index * cell + 0.5);
+        ctx.lineTo(size, index * cell + 0.5);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = "#3ddc97";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(7 * cell + 1, 7 * cell + 1, cell - 2, cell - 2);
+    }
+    const nextWin = modHeld.current ? null : windowUnder(point.x, point.y, hoverIndex);
+    setHoveredWin((prev) => {
+      if (prev === nextWin) return prev;
+      if (prev && nextWin && prev.x === nextWin.x && prev.y === nextWin.y && prev.width === nextWin.width && prev.height === nextWin.height && prev.title === nextWin.title) {
+        return prev;
+      }
+      return nextWin;
+    });
+  }
 
   if (!capture || !image) {
     return <div className={armed ? "overlay-root armed" : "overlay-root"}>{error && <p className="overlay-hint">{error}</p>}</div>;
@@ -277,12 +421,24 @@ export function Overlay() {
     return <div className="overlay-root" />;
   }
   const screen = found;
-  const active = cursor ? windowUnder(cursor.x, cursor.y) : null;
-  const live = draft ?? (active ? { x: active.x, y: active.y, w: active.width, h: active.height } : null);
+  const active = snapDisabled ? null : hoveredWin;
+  const live = draft;
   const shot = image;
+
+  function rememberRegion(region: Rect) {
+    void rememberCaptureRegion(
+      screen.screenX,
+      screen.screenY,
+      Math.max(0, Math.round(region.x)),
+      Math.max(0, Math.round(region.y)),
+      Math.max(1, Math.round(region.w)),
+      Math.max(1, Math.round(region.h)),
+    );
+  }
 
   async function finishPin(region: Rect): Promise<boolean> {
     if (!isTauri()) return false;
+    rememberRegion(region);
     const x = Math.max(0, Math.round(region.x));
     const y = Math.max(0, Math.round(region.y));
     const w = Math.max(1, Math.round(Math.min(region.w, shot.naturalWidth - x)));
@@ -313,6 +469,7 @@ export function Overlay() {
   async function finishCopy(region: Rect): Promise<boolean> {
     if (copying.current) return false;
     copying.current = true;
+    rememberRegion(region);
     const x = Math.max(0, Math.round(region.x));
     const y = Math.max(0, Math.round(region.y));
     const w = Math.max(1, Math.round(Math.min(region.w, shot.naturalWidth - x)));
@@ -353,7 +510,7 @@ export function Overlay() {
     }
   }
 
-  function commitDrag() {
+  function commitDrag(modifiers?: { ctrlOrMeta?: boolean; alt?: boolean }) {
     if (!drag.current) return;
     stopDragListen.current?.();
     stopDragListen.current = null;
@@ -363,27 +520,34 @@ export function Overlay() {
     const moved = drag.current.moved;
     const start = { x: drag.current.x, y: drag.current.y };
     drag.current = null;
+    const copyMode = capture?.mode === "copy";
+    // Read modifiers from the pointer event only; sticky key refs can go stale.
+    const wantDirectCopy = copyMode ? !modifiers?.alt : Boolean(modifiers?.ctrlOrMeta);
     if (moved && region && region.w > 4 && region.h > 4) {
       const next = clampRect(region, { x: 0, y: 0, w: shot.naturalWidth, h: shot.naturalHeight });
-      if (capture?.mode === "copy") void finishCopy(next);
+      if (wantDirectCopy) void finishCopy(next);
       else setSelection(next);
       return;
     }
     updateDraft(null);
+    if (modifiers?.ctrlOrMeta) {
+      void setOverlayFollow(true);
+      return;
+    }
     const target = windowUnder(start.x, start.y);
     if (!target) {
       void setOverlayFollow(true);
       return;
     }
     const next = { x: target.x, y: target.y, w: target.width, h: target.height };
-    if (capture?.mode === "copy") void finishCopy(next);
+    if (wantDirectCopy) void finishCopy(next);
     else setSelection(next);
   }
   endDrag.current = commitDrag;
 
   function trackDrag(start: { x: number; y: number }) {
     void setOverlayFollow(false);
-    const bounds = { w: shot.naturalWidth, h: shot.naturalHeight };
+    const bounds = { x: 0, y: 0, w: shot.naturalWidth, h: shot.naturalHeight };
     const onMove = (event: PointerEvent) => {
       const current = drag.current;
       if (!current || (event.buttons & 1) === 0) return;
@@ -396,17 +560,29 @@ export function Overlay() {
       if (Math.hypot(point.x - current.x, point.y - current.y) > 3) current.moved = true;
       current.lx = point.x;
       current.ly = point.y;
-      draftRef.current = clampRect(
-        event.shiftKey ? square(current.x, current.y, point.x, point.y) : normalize(current.x, current.y, point.x, point.y),
-        { x: 0, y: 0, ...bounds },
-      );
+      if (spaceHeld.current) {
+        current.moved = true;
+        if (current.lastPan && draftRef.current && draftRef.current.w >= 1 && draftRef.current.h >= 1) {
+          const panned = panRect(draftRef.current, point.x - current.lastPan.x, point.y - current.lastPan.y, bounds);
+          current.x += panned.actualDx;
+          current.y += panned.actualDy;
+          draftRef.current = panned.rect;
+        }
+        current.lastPan = point;
+      } else {
+        current.lastPan = null;
+        const rect = event.altKey
+          ? fromCenter(current.x, current.y, point.x, point.y, event.shiftKey)
+          : (event.shiftKey ? square(current.x, current.y, point.x, point.y) : normalize(current.x, current.y, point.x, point.y));
+        draftRef.current = clampRect(rect, bounds);
+      }
       if (raf.current) return;
       raf.current = requestAnimationFrame(() => {
         raf.current = 0;
         if (drag.current) updateDraft(draftRef.current);
       });
     };
-    const onUp = () => commitDrag();
+    const onUp = (event: PointerEvent) => commitDrag({ ctrlOrMeta: event.ctrlKey || event.metaKey, alt: event.altKey });
     stopDragListen.current?.();
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -416,7 +592,7 @@ export function Overlay() {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-    drag.current = { x: start.x, y: start.y, lx: start.x, ly: start.y, moved: false };
+    drag.current = { x: start.x, y: start.y, lx: start.x, ly: start.y, moved: false, lastPan: null };
   }
 
   function aimHere() {
@@ -445,7 +621,9 @@ export function Overlay() {
           event.clientY >= bounds.top &&
           event.clientY <= bounds.bottom;
         if (inside) return;
-        setCursor(null);
+        cursorRef.current = null;
+        setPointerActive(false);
+        setHoveredWin(null);
         commitDrag();
       }}
     >
@@ -456,6 +634,7 @@ export function Overlay() {
           image={image}
           selection={selection}
           onSelectionChange={setSelection}
+          onResetSelection={() => { setSelection(null); updateDraft(null); }}
           editableSelection
           mode="capture"
           desktop
@@ -491,14 +670,16 @@ export function Overlay() {
           onAnnotatedPin={async (pixels, width, height, region, layers) => {
             const x = Math.max(0, Math.round(region.x));
             const y = Math.max(0, Math.round(region.y));
-            const w = Math.max(1, Math.round(region.w));
-            const h = Math.max(1, Math.round(region.h));
+            const rw = Math.max(1, Math.round(region.w));
+            const rh = Math.max(1, Math.round(region.h));
+            const placeW = width !== rw || height !== rh ? width : rw;
+            const placeH = width !== rw || height !== rh ? height : rh;
             try {
               const id = await pinAnnotatedRgba(pixels, width, height, {
                 x: screen.x + x,
                 y: screen.y + y,
-                width: w,
-                height: h,
+                width: placeW,
+                height: placeH,
                 screenX: screen.screenX,
                 screenY: screen.screenY,
                 localX: x,
@@ -532,8 +713,19 @@ export function Overlay() {
             });
           }}
           onAction={async (action, png, base, layers, pngBytes, baseBytes, recognized) => {
+            if (action === "copy" || action === "save" || action === "pin") {
+              rememberRegion(selection);
+            }
             if (action === "copy" && isTauri()) {
               await copyAnnotatedRaw(png, JSON.stringify(layers), pngBytes, baseBytes);
+              if (settings.previewCard) {
+                await showPreviewCardRaw(pngBytes, {
+                  action: "copy",
+                  width: Math.round(selection.w),
+                  height: Math.round(selection.h),
+                  document: JSON.stringify(layers),
+                });
+              }
               await cancelCapture();
               return "";
             }
@@ -567,10 +759,44 @@ export function Overlay() {
               height: Math.round(selection.h),
               name: "",
             }, pngBytes, baseBytes);
-            if (action === "copy") await copyPngRaw(png, pngBytes);
+            if (action === "copy") {
+              await copyPngRaw(png, pngBytes);
+              if (settings.previewCard && isTauri()) {
+                await showPreviewCardRaw(pngBytes, {
+                  action: "copy",
+                  width: Math.round(selection.w),
+                  height: Math.round(selection.h),
+                  id: item.id,
+                  document: JSON.stringify(layers),
+                });
+              }
+            }
             if (action === "save") {
-              const dest = await pickSavePath(`${item.name}.png`);
-              if (dest) await writePng(pngBytes, dest);
+              const filename = formatFilename(settings.filenameTemplate, {
+                width: Math.round(selection.w),
+                height: Math.round(selection.h),
+              });
+              let savedDest: string | null = null;
+              if (settings.quickSave && settings.saveDir.trim() && isTauri()) {
+                savedDest = await quickSavePng(pngBytes, filename);
+              } else {
+                const dest = await pickSavePath(filename);
+                if (dest) {
+                  await writePng(pngBytes, dest);
+                  savedDest = dest;
+                }
+              }
+              if (savedDest && settings.previewCard && isTauri()) {
+                await showPreviewCardRaw(pngBytes, {
+                  action: "save",
+                  width: Math.round(selection.w),
+                  height: Math.round(selection.h),
+                  id: item.id,
+                  savedPath: savedDest,
+                  document: JSON.stringify(layers),
+                });
+              }
+              if (!savedDest) return ocrText;
             }
             if (action !== "ocr") await cancelCapture();
             return ocrText;
@@ -578,10 +804,19 @@ export function Overlay() {
         />
       ) : (
       <div
-        className="stage"
+        className="stage idle"
         ref={stageRef}
         style={{ width: "100%", height: "100%" }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          void cancelCapture();
+        }}
         onPointerDown={(event) => {
+          if (event.button === 2) {
+            event.preventDefault();
+            void cancelCapture();
+            return;
+          }
           if (event.button !== 0) return;
           event.preventDefault();
           event.currentTarget.focus();
@@ -595,6 +830,11 @@ export function Overlay() {
           updateDraft(normalize(start.x, start.y, start.x, start.y));
         }}
         onPointerMove={(event) => {
+          const mod = event.ctrlKey || event.metaKey;
+          if (mod !== modHeld.current) {
+            modHeld.current = mod;
+            setSnapDisabled(mod);
+          }
           if (drag.current) return;
           if (!armed) aimHere();
           const point = toImage(event);
@@ -605,32 +845,49 @@ export function Overlay() {
             if (!drag.current && pendingPoint.current) paintLoupe(pendingPoint.current);
           });
         }}
-        onPointerUp={() => commitDrag()}
+        onPointerUp={(event) => commitDrag({ ctrlOrMeta: event.ctrlKey || event.metaKey, alt: event.altKey })}
         onPointerCancel={() => commitDrag()}
         onWheel={(event) => {
-          if (!drag.current) setHover((value) => value + (event.deltaY > 0 ? 1 : -1));
+          if (!drag.current && !modHeld.current) {
+            const nextHover = hover + (event.deltaY > 0 ? 1 : -1);
+            setHover(nextHover);
+            if (cursorRef.current) {
+              setHoveredWin(windowUnder(cursorRef.current.x, cursorRef.current.y, nextHover));
+            }
+          }
         }}
         tabIndex={0}
       >
         {live && contains({ x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight }, live.x, live.y) && (
           <>
-            <Shade box={boxStyle(live, image, stageRef.current)} />
-            <div className="hole" style={boxStyle(live, image, stageRef.current)}>
-              {active && !draft && <em>{active.title}</em>}
+            <Shade box={boxStyle(live, image, stageBounds())} />
+            <div className="hole" style={boxStyle(live, image, stageBounds())} />
+            <div className="size-label" style={{ left: boxStyle(live, image, stageBounds()).left, top: Math.max(8, boxStyle(live, image, stageBounds()).top - 28) }}>
+              {Math.round(live.w)} × {Math.round(live.h)}
             </div>
           </>
         )}
-        {cursor && !draft && (
-          <div className="loupe" style={{ left: eventLeft(cursor, image, stageRef.current), top: eventTop(cursor, image, stageRef.current) }}>
-            <canvas ref={loupeRef} width={120} height={120} />
-            <span>{cursor.hex}</span>
+        {!live && active && (
+          <div className="window-hover" style={boxStyle({ x: active.x, y: active.y, w: active.width, h: active.height }, image, stageBounds())}>
+            {active.title && <em>{active.title}</em>}
           </div>
+        )}
+        {pointerActive && !draft && (
+          <>
+            <div ref={crossXRef} className="crosshair x" />
+            <div ref={crossYRef} className="crosshair y" />
+            <div ref={loupeHostRef} className="loupe" hidden={!loupeVisible}>
+              <canvas ref={loupeRef} width={120} height={120} />
+              <span ref={loupeLabelRef} />
+            </div>
+          </>
         )}
       </div>
       )}
+      {toast && <p className="overlay-hint toast">{toast}</p>}
       {error
         ? <p className="overlay-hint error">{error}</p>
-        : !selection && armed && <p className="overlay-hint">{capture.mode === "copy" ? t("hintCopy") : t("hintPick")}</p>}
+        : !selection && !draft && armed && <p className="overlay-hint">{capture.mode === "copy" ? t("hintCopy") : t("hintPick")}</p>}
     </div>
   );
 }
@@ -662,21 +919,10 @@ function FrozenShot({ image }: { image: ShotImage }) {
   return <img className="frozen-screen" src={image.src} alt="" draggable={false} style={{ width: size.width, height: size.height }} />;
 }
 
-function boxStyle(rect: Rect, image: ShotImage, stage: HTMLDivElement | null) {
-  if (!stage) return { left: rect.x, top: rect.y, width: rect.w, height: rect.h };
-  const bounds = stage.getBoundingClientRect();
+function boxStyle(rect: Rect, image: ShotImage, bounds: DOMRect | null) {
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return { left: rect.x, top: rect.y, width: rect.w, height: rect.h };
   const sx = bounds.width / image.naturalWidth;
   const sy = bounds.height / image.naturalHeight;
   return { left: rect.x * sx, top: rect.y * sy, width: rect.w * sx, height: rect.h * sy };
-}
-
-function eventLeft(point: { x: number }, image: ShotImage, stage: HTMLDivElement | null) {
-  if (!stage) return point.x;
-  return (point.x / image.naturalWidth) * stage.getBoundingClientRect().width + 16;
-}
-
-function eventTop(point: { y: number }, image: ShotImage, stage: HTMLDivElement | null) {
-  if (!stage) return point.y;
-  return (point.y / image.naturalHeight) * stage.getBoundingClientRect().height + 16;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clampRect, isDragGlitch, normalize, square } from "./selection.ts";
+import { clampRect, fromCenter, hexToRgbString, isDragGlitch, normalize, nudgeRectSize, panRect, square } from "./selection.ts";
 
 test("normalize keeps a drag that moves up-left", () => {
   const rect = normalize(80, 60, 20, 10);
@@ -27,4 +27,28 @@ test("mouseup glitch at the origin is ignored, a real drag to the corner is kept
 test("clamp keeps a selection inside the desktop", () => {
   const rect = clampRect({ x: -20, y: 10, w: 100, h: 40 }, { x: 0, y: 0, w: 200, h: 80 });
   assert.deepEqual(rect, { x: 0, y: 10, w: 100, h: 40 });
+});
+
+test("fromCenter expands symmetrically and honors lockSquare", () => {
+  assert.deepEqual(fromCenter(100, 100, 130, 115, false), { x: 70, y: 85, w: 60, h: 30 });
+  assert.deepEqual(fromCenter(100, 100, 130, 115, true), { x: 70, y: 70, w: 60, h: 60 });
+});
+
+test("panRect clamps inside bounds and reports actual delta", () => {
+  const bounds = { x: 0, y: 0, w: 200, h: 100 };
+  const moved = panRect({ x: 140, y: 10, w: 50, h: 30 }, 25, 10, bounds);
+  assert.deepEqual(moved.rect, { x: 150, y: 20, w: 50, h: 30 });
+  assert.equal(moved.actualDx, 10);
+  assert.equal(moved.actualDy, 10);
+});
+
+test("nudgeRectSize adjusts dimensions within bounds and minSize", () => {
+  const bounds = { x: 0, y: 0, w: 200, h: 100 };
+  assert.deepEqual(nudgeRectSize({ x: 10, y: 10, w: 50, h: 40 }, 10, -50, bounds), { x: 10, y: 10, w: 60, h: 4 });
+  assert.deepEqual(nudgeRectSize({ x: 180, y: 10, w: 10, h: 20 }, 50, 0, bounds), { x: 180, y: 10, w: 20, h: 20 });
+});
+
+test("hexToRgbString converts hex colors to rgb()", () => {
+  assert.equal(hexToRgbString("#ff3b30"), "rgb(255, 59, 48)");
+  assert.equal(hexToRgbString("#000000"), "rgb(0, 0, 0)");
 });

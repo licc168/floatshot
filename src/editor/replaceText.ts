@@ -70,13 +70,14 @@ export function replacementLayers(
     if (box.w < 2 || box.h < 2) continue;
     boxes.push({ text, box });
   }
-  const size = sharedSize(boxes.map((item) => item.box.h));
   const layers: Layer[] = [];
   for (const item of boxes) {
     const { text, box } = item;
     const { bg, fg } = pixels ? samplePatch(pixels, width, height, box) : { bg: "#ffffff", fg: "#111111" };
     const marked = emphasisColor(bg);
-    layers.push({ id: uid(), type: "rect", x: box.x, y: box.y, w: box.w, h: box.h, color: bg, thickness: 1, filled: true });
+    const size = fitSize(text, box.w, box.h);
+    const cover = snap(clip(box.x - 1, box.y - 1, box.w + 2, box.h + 2, width, height));
+    layers.push({ id: uid(), type: "rect", x: cover.x, y: cover.y, w: cover.w, h: cover.h, color: bg, thickness: 1, filled: true });
     let x = box.x;
     const y = box.y + Math.max(0, Math.round((box.h - size) / 2));
     for (const run of emphasisRuns(text)) {
@@ -136,16 +137,14 @@ function snap(box: { x: number; y: number; w: number; h: number }) {
   return { x, y, w: Math.max(0, Math.round(box.x + box.w) - x), h: Math.max(0, Math.round(box.y + box.h) - y) };
 }
 
-/** One translation uses one size: the median line, not each box. */
-function sharedSize(heights: number[]): number {
-  if (heights.length === 0) return 12;
-  const sizes = heights.map(typeSize).sort((left, right) => left - right);
-  return sizes[Math.floor(sizes.length / 2)] ?? 12;
-}
-
-function typeSize(boxH: number): number {
-  const bucket = Math.max(8, Math.floor(boxH / 4) * 4);
-  return Math.max(8, Math.round(bucket * 0.92));
+/** Match the original line height, then shrink so the translation stays inside that line. */
+function fitSize(text: string, boxW: number, boxH: number): number {
+  const plain = text.replace(/[【】]/g, "");
+  const heightSize = Math.max(1, Math.round(boxH));
+  const unit = textWidth(plain, 1);
+  if (!(unit > 0) || !(boxW > 0)) return heightSize;
+  const widthSize = Math.floor((boxW * 0.96) / unit);
+  return Math.max(1, Math.min(heightSize, widthSize));
 }
 
 function samplePatch(

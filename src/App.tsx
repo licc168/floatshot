@@ -7,6 +7,7 @@ const History = lazy(() => import("./views/History").then((m) => ({ default: m.H
 const Home = lazy(() => import("./views/Home").then((m) => ({ default: m.Home })));
 const Overlay = lazy(() => import("./views/Overlay").then((m) => ({ default: m.Overlay })));
 const Pin = lazy(() => import("./views/Pin").then((m) => ({ default: m.Pin })));
+const PreviewCard = lazy(() => import("./views/PreviewCard").then((m) => ({ default: m.PreviewCard })));
 const Recorder = lazy(() => import("./views/Recorder").then((m) => ({ default: m.Recorder })));
 const ScrollChrome = lazy(() => import("./views/ScrollChrome").then((m) => ({ default: m.ScrollChrome })));
 const SettingsView = lazy(() => import("./views/Settings").then((m) => ({ default: m.SettingsView })));
@@ -28,6 +29,7 @@ export default function App() {
         {view === "settings" && <SettingsView />}
         {view === "editor" && <Editor />}
         {view === "pin" && <Pin />}
+        {view === "preview" && <PreviewCard />}
         {view === "recorder" && <Recorder />}
         {view === "scroll" && <ScrollChrome />}
         {view === "home" && <Home />}

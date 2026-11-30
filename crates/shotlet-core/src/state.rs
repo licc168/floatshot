@@ -25,6 +25,37 @@ pub struct EditorSession {
     pub document: String,
 }
 
+#[derive(Clone)]
+pub struct LastRegion {
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub rect: crate::capture::PresetRect,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewCardView {
+    pub id: Option<String>,
+    pub file: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub action: String,
+    pub saved_path: Option<String>,
+    pub has_document: bool,
+}
+
+pub struct PreviewCardData {
+    pub id: Option<String>,
+    pub file: Option<String>,
+    pub png: Vec<u8>,
+    pub base_png: Vec<u8>,
+    pub document: String,
+    pub width: u32,
+    pub height: u32,
+    pub action: String,
+    pub saved_path: Option<String>,
+}
+
 pub struct AppState {
     pub settings: Mutex<Settings>,
     pub capture: Mutex<Option<FrozenCapture>>,
@@ -34,6 +65,8 @@ pub struct AppState {
     pub pins_hidden: Mutex<bool>,
     pub recorder: Mutex<Option<Recorder>>,
     pub pending_record: Mutex<Option<(i32, i32, u32, u32)>>,
+    pub last_region: Mutex<Option<LastRegion>>,
+    pub preview: Mutex<Option<PreviewCardData>>,
     pub overlay_follow: AtomicBool,
     pub overlay_epoch: AtomicU64,
     pub overlay_generation: AtomicU64,
@@ -55,6 +88,8 @@ impl AppState {
             pins_hidden: Mutex::new(false),
             recorder: Mutex::new(None),
             pending_record: Mutex::new(None),
+            last_region: Mutex::new(None),
+            preview: Mutex::new(None),
             overlay_follow: AtomicBool::new(false),
             overlay_epoch: AtomicU64::new(1),
             overlay_generation: AtomicU64::new(1),

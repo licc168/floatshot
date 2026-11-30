@@ -4,7 +4,7 @@ use crate::capture;
 use crate::history;
 use crate::ocr;
 use crate::settings::{self, Settings};
-use crate::state::AppState;
+use crate::state::{AppState, PreviewCardData, PreviewCardView};
 use crate::util::{self, err};
 
 pub use crate::history::{CommitRequest, HistoryItem};
@@ -110,6 +110,33 @@ pub fn write_png_bytes(bytes: &[u8], dest: &Path) -> Result<(), String> {
     write_png_bytes_inner(bytes, dest)
 }
 
+pub fn unique_save_path(dir: &Path, filename: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let raw_name = Path::new(filename)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Shotlet.png");
+    let stem = raw_name.strip_suffix(".png").or_else(|| raw_name.strip_suffix(".PNG")).unwrap_or(raw_name);
+    let clean_stem = if stem.trim().is_empty() { "Shotlet" } else { stem.trim() };
+    let first = dir.join(format!("{clean_stem}.png"));
+    if !first.exists() {
+        return Ok(first);
+    }
+    for index in 2..10000 {
+        let candidate = dir.join(format!("{clean_stem}-{index}.png"));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err("保存文件名冲突过多".into())
+}
+
+pub fn quick_save_png(dir: &Path, filename: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let dest = unique_save_path(dir, filename)?;
+    write_png_bytes_inner(bytes, &dest)?;
+    Ok(dest)
+}
+
 pub fn write_png_base64(data: &str, dest: &Path) -> Result<(), String> {
     let bytes = util::decode_png(data)?;
     write_png_bytes_inner(&bytes, dest)
@@ -135,9 +162,12 @@ pub fn copy_annotated(root: &Path, png_b64: &str, base_b64: &str, document: &str
     copy_annotated_bytes(root, png, base, document)
 }
 
-/// Copy an annotated shot from raw PNG bytes. Clipboard work stays on the
-/// caller; the history write keeps its original background thread.
-pub fn copy_annotated_bytes(root: &Path, png: Vec<u8>, base: Vec<u8>, document: &str) -> Result<(), String> {
+pub fn copy_annotated_bytes_returning(
+    root: &Path,
+    png: Vec<u8>,
+    base: Vec<u8>,
+    document: &str,
+) -> Result<(u32, u32), String> {
     let image = util::load_rgba(&png)?;
     if png.starts_with(b"\x89PNG") {
         util::copy_prepared(&png, &image)?;
@@ -154,7 +184,13 @@ pub fn copy_annotated_bytes(root: &Path, png: Vec<u8>, base: Vec<u8>, document: 
             eprintln!("history: {error}");
         }
     });
-    Ok(())
+    Ok((width, height))
+}
+
+/// Copy an annotated shot from raw PNG bytes. Clipboard work stays on the
+/// caller; the history write keeps its original background thread.
+pub fn copy_annotated_bytes(root: &Path, png: Vec<u8>, base: Vec<u8>, document: &str) -> Result<(), String> {
+    copy_annotated_bytes_returning(root, png, base, document).map(|_| ())
 }
 
 /// Commit straight from raw PNG bytes, skipping a Base64 decode on both images.
@@ -390,6 +426,162 @@ pub fn copy_pin(state: &AppState, id: &str) -> Result<(), String> {
     copy_png_file(Path::new(&crate::pin_session::file_path(state, id)?))
 }
 
+pub fn pin_png_bytes(state: &AppState, id: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    if let Some(image) = crate::pin_session::image_of(state, id) {
+        let png = util::encode_png_fast(&image)?;
+        return Ok((png, image.width(), image.height()));
+    }
+    let path = crate::pin_session::file_path(state, id)?;
+    let bytes = std::fs::read(&path).map_err(err)?;
+    let (w, h) = util::png_size(&bytes)?;
+    Ok((bytes, w, h))
+}
+
+pub fn materialize_pin_file(state: &AppState, id: &str) -> Result<(String, u32, u32), String> {
+    if let Ok(path) = crate::pin_session::file_path(state, id) {
+        if Path::new(&path).is_file() {
+            let (w, h) = image_size(Path::new(&path))?;
+            return Ok((path, w, h));
+        }
+    }
+    if let Some(image) = crate::pin_session::image_of(state, id) {
+        let (path, _) = write_pin_file(&image)?;
+        return Ok((path.to_string_lossy().to_string(), image.width(), image.height()));
+    }
+    Err("贴图已经失效".into())
+}
+
+pub fn set_preview(
+    state: &AppState,
+    id: Option<String>,
+    file: Option<String>,
+    png: Vec<u8>,
+    base_png: Vec<u8>,
+    document: String,
+    width: u32,
+    height: u32,
+    action: String,
+    saved_path: Option<String>,
+) {
+    if let Ok(mut slot) = state.preview.lock() {
+        *slot = Some(PreviewCardData {
+            id,
+            file,
+            png,
+            base_png,
+            document,
+            width,
+            height,
+            action,
+            saved_path,
+        });
+    }
+}
+
+pub fn current_preview(state: &AppState) -> Option<PreviewCardView> {
+    let slot = state.preview.lock().ok()?;
+    slot.as_ref().map(|item| PreviewCardView {
+        id: item.id.clone(),
+        file: item.file.clone(),
+        width: item.width,
+        height: item.height,
+        action: item.action.clone(),
+        saved_path: item.saved_path.clone(),
+        has_document: !item.document.is_empty() && item.document != "[]",
+    })
+}
+
+pub fn preview_png_bytes(state: &AppState) -> Result<Vec<u8>, String> {
+    let slot = state.preview.lock().map_err(err)?;
+    let Some(item) = slot.as_ref() else {
+        return Err("没有可预览的截图".into());
+    };
+    Ok(item.png.clone())
+}
+
+pub fn preview_to_editor_session(state: &AppState, root: &Path) -> Result<crate::state::EditorSession, String> {
+    let (id, file, png, base_png, document, width, height) = {
+        let slot = state.preview.lock().map_err(err)?;
+        let Some(item) = slot.as_ref() else {
+            return Err("没有可预览的截图".into());
+        };
+        (
+            item.id.clone(),
+            item.file.clone(),
+            item.png.clone(),
+            item.base_png.clone(),
+            item.document.clone(),
+            item.width,
+            item.height,
+        )
+    };
+    if let Some(id) = id {
+        if let Ok(session) = crate::editor::from_history(root, &id) {
+            return Ok(session);
+        }
+    }
+    if let Some(file) = file {
+        if Path::new(&file).is_file() {
+            return Ok(crate::state::EditorSession {
+                record_id: None,
+                path: file,
+                width,
+                height,
+                document: if document.is_empty() { "[]".into() } else { document },
+            });
+        }
+    }
+    let path = capture::capture_dir().join(format!("preview-{}.png", util::new_id()));
+    let bytes = if base_png.starts_with(b"\x89PNG") { base_png } else { png };
+    util::write_bytes(&path, &bytes)?;
+    Ok(crate::state::EditorSession {
+        record_id: None,
+        path: path.to_string_lossy().to_string(),
+        width,
+        height,
+        document: if document.is_empty() { "[]".into() } else { document },
+    })
+}
+
+pub fn preview_pin_image(state: &AppState) -> Result<crate::pin_session::PinImage, String> {
+    let bytes = preview_png_bytes(state)?;
+    let image = util::load_rgba(&bytes)?;
+    Ok(std::sync::Arc::new(image))
+}
+
+pub fn copy_capture_region_with_preview(
+    state: &AppState,
+    root: &Path,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    let (screens, path) = {
+        let capture = state.capture.lock().map_err(err)?;
+        let item = capture.as_ref().ok_or_else(|| "没有可复制的截图".to_string())?;
+        (item.screens.clone(), item.path.clone())
+    };
+    let cropped = if screens.is_empty() {
+        let image = util::read_png_file(Path::new(&path))?;
+        capture::crop_frozen(&image, x, y, width, height)?
+    } else {
+        capture::crop_screens(&screens, x, y, width, height)?
+    };
+    let png = util::encode_png_fast(&cropped)?;
+    util::copy_prepared(&png, &cropped)?;
+    let w = cropped.width();
+    let h = cropped.height();
+    let png_for_history = png.clone();
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        if let Err(error) = history::commit_bytes(&root, &png_for_history, &png_for_history, "[]", w, h, "自动复制", "") {
+            eprintln!("history: {error}");
+        }
+    });
+    Ok((png, w, h))
+}
+
 pub fn pin_path(state: &AppState, id: &str) -> Result<String, String> {
     crate::pin_session::file_path(state, id)
 }
@@ -515,6 +707,21 @@ mod tests {
         let error = copy_capture_region(&state, Path::new("."), 0, 0, 8, 8).unwrap_err();
         assert_eq!(error, "没有可复制的截图");
         assert_eq!(pin_path(&state, "missing").unwrap_err(), "贴图已经失效");
+    }
+
+    #[test]
+    fn unique_save_path_avoids_overwriting_existing_files() {
+        let dir = std::env::temp_dir().join(format!("shotlet-unique-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = super::unique_save_path(&dir, "Shot_2026.png").unwrap();
+        assert!(first.ends_with("Shot_2026.png"));
+        std::fs::write(&first, b"1").unwrap();
+        let second = super::unique_save_path(&dir, "Shot_2026.png").unwrap();
+        assert!(second.ends_with("Shot_2026-2.png"));
+        std::fs::write(&second, b"2").unwrap();
+        let third = super::unique_save_path(&dir, "Shot_2026.png").unwrap();
+        assert!(third.ends_with("Shot_2026-3.png"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

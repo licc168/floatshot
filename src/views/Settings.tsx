@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { listAiModels, revealPath, storageDir, testAi } from "../api";
+import { listAiModels, pickDirectory, revealPath, storageDir, testAi } from "../api";
+import { parseBeautifyConfig } from "../editor/beautify";
 import { useI18n } from "../i18n";
 import { AI_PRESETS } from "../lib/ai";
+import { formatFilename } from "../lib/filename";
 import { shortcutLabel } from "../lib/shortcut";
 import type { Settings } from "../types";
 
@@ -9,6 +11,7 @@ const FIELDS = [
   "captureShortcut",
   "captureCopyShortcut",
   "windowShortcut",
+  "repeatShortcut",
   "pinShortcut",
   "hidePinsShortcut",
   "pinGroupShortcut",
@@ -23,7 +26,7 @@ export function SettingsView() {
   const [message, setMessage] = useState("");
   const [testing, setTesting] = useState(false);
   const [aiMessage, setAiMessage] = useState("");
-  const [tab, setTab] = useState<"general" | "ai">("general");
+  const [tab, setTab] = useState<"general" | "capture" | "ai">("general");
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
 
@@ -95,6 +98,7 @@ export function SettingsView() {
     captureShortcut: t("captureHotkey"),
     captureCopyShortcut: t("captureCopyHotkey"),
     windowShortcut: t("windowHotkey"),
+    repeatShortcut: t("repeatHotkey"),
     pinShortcut: t("pinHotkey"),
     hidePinsShortcut: t("hidePinsHotkey"),
     pinGroupShortcut: t("pinGroupHotkey"),
@@ -102,11 +106,13 @@ export function SettingsView() {
   };
 
   const modelChoices = draft.aiModel && !models.includes(draft.aiModel) ? [draft.aiModel, ...models] : models;
+  const beautifyDefault = parseBeautifyConfig(draft.defaultBeautify);
 
   return (
     <main className="settings">
       <div className="settings-tabs">
         <button className={tab === "general" ? "on" : ""} onClick={() => setTab("general")}>{t("general")}</button>
+        <button className={tab === "capture" ? "on" : ""} onClick={() => setTab("capture")}>{t("captureTab")}</button>
         <button className={tab === "ai" ? "on" : ""} onClick={() => setTab("ai")}>{t("ai")}</button>
       </div>
       {tab === "general" && <>
@@ -140,6 +146,56 @@ export function SettingsView() {
               <button className="ghost" onClick={() => setDraft({ ...draft, [field]: "" })}>{t("clear")}</button>
             </div>
           ))}
+        </div>
+      </section>
+      </>}
+      {tab === "capture" && <>
+      <section className="panel">
+        <h2>{t("saveDir")}</h2>
+        <div className="row">
+          <input style={{ flex: 1 }} value={draft.saveDir} placeholder={folder} onChange={(event) => setDraft({ ...draft, saveDir: event.target.value })} />
+          <button onClick={() => {
+            void pickDirectory().then((picked) => {
+              if (picked) setDraft((current) => ({ ...current, saveDir: picked }));
+            });
+          }}>{t("browse")}</button>
+        </div>
+        <label className="check-row">
+          <input type="checkbox" checked={draft.quickSave} onChange={(event) => setDraft({ ...draft, quickSave: event.target.checked })} />
+          <span>{t("quickSave")}</span>
+        </label>
+      </section>
+      <section className="panel">
+        <h2>{t("filenameTemplate")}</h2>
+        <input value={draft.filenameTemplate} spellCheck={false} onChange={(event) => setDraft({ ...draft, filenameTemplate: event.target.value })} />
+        <div className="chips">
+          {["{date}", "{time}", "{datetime}", "{width}", "{height}"].map((token) => (
+            <button key={token} onClick={() => setDraft((current) => ({ ...current, filenameTemplate: `${current.filenameTemplate}${token}` }))}>{token}</button>
+          ))}
+        </div>
+        <p className="hint">{t("filenameHint")}</p>
+        <p className="path">{formatFilename(draft.filenameTemplate, { width: 1280, height: 720 })}</p>
+      </section>
+      <section className="panel">
+        <h2>{t("previewCorner")}</h2>
+        <label className="check-row">
+          <input type="checkbox" checked={draft.previewCard} onChange={(event) => setDraft({ ...draft, previewCard: event.target.checked })} />
+          <span>{t("previewCard")}</span>
+        </label>
+        <select value={draft.previewCorner} disabled={!draft.previewCard} onChange={(event) => setDraft({ ...draft, previewCorner: event.target.value })}>
+          <option value="br">{t("cornerBR")}</option>
+          <option value="bl">{t("cornerBL")}</option>
+          <option value="tr">{t("cornerTR")}</option>
+          <option value="tl">{t("cornerTL")}</option>
+        </select>
+      </section>
+      <section className="panel">
+        <h2>{t("defaultBeautify")}</h2>
+        <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+          <span className="hint">{beautifyDefault.enabled ? t("beautifyOn") : t("beautifyOff")}</span>
+          {beautifyDefault.enabled && (
+            <button onClick={() => setDraft({ ...draft, defaultBeautify: "" })}>{t("reset")}</button>
+          )}
         </div>
       </section>
       </>}
