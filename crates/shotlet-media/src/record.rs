@@ -1,5 +1,5 @@
 use gif::{Encoder, Frame, Repeat};
-use image::RgbaImage;
+use image::{imageops, RgbaImage};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -84,15 +84,32 @@ impl Drop for Recorder {
     }
 }
 
+pub fn audio_supported() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+}
+
+fn resolve_ffmpeg() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("ffmpeg")];
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin/ffmpeg"));
+        candidates.push(PathBuf::from("/usr/local/bin/ffmpeg"));
+        candidates.push(PathBuf::from("/opt/local/bin/ffmpeg"));
+    }
+    candidates.into_iter().find(|candidate| {
+        Command::new(candidate)
+            .arg("-version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
+}
+
 pub fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    resolve_ffmpeg().is_some()
 }
 
 struct Request {
@@ -137,6 +154,7 @@ pub fn start(
     if request.format == "mp4" && !ffmpeg_available() {
         return Err("没有找到 ffmpeg，请改用 GIF 或先安装 ffmpeg".into());
     }
+    shotlet_capture::ensure_screen_capture()?;
     let (width, height) = fit_size(width, height, request.format == "mp4")?;
     let stop = Arc::new(AtomicBool::new(false));
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -318,6 +336,16 @@ struct Pace<'a> {
     misses: u32,
 }
 
+fn fit_frame(frame: RgbaImage, width: u32, height: u32) -> RgbaImage {
+    if frame.width() == width && frame.height() == height {
+        return frame;
+    }
+    if frame.width() >= width && frame.height() >= height && frame.width() <= width + 1 && frame.height() <= height + 1 {
+        return imageops::crop_imm(&frame, 0, 0, width, height).to_image();
+    }
+    imageops::resize(&frame, width, height, imageops::FilterType::Triangle)
+}
+
 fn capture_until(
     x: i32,
     y: i32,
@@ -326,7 +354,7 @@ fn capture_until(
     cursor: bool,
     pace: &mut Pace<'_>,
     message: &Mutex<String>,
-    mut write: impl FnMut(&RgbaImage) -> Result<(), String>,
+    mut write: impl FnMut(RgbaImage) -> Result<(), String>,
 ) -> Result<(), String> {
     loop {
         if pace.stop.load(Ordering::Acquire) || pace.active >= LIMIT {
@@ -340,7 +368,7 @@ fn capture_until(
         match grab_frame(x, y, width, height, cursor) {
             Ok(frame) => {
                 pace.misses = 0;
-                write(&frame)?;
+                write(frame)?;
                 pace.frames.fetch_add(1, Ordering::Relaxed);
                 pace.active += pace.interval;
                 pace.elapsed.store(pace.active.as_millis() as u64, Ordering::Relaxed);
@@ -391,7 +419,8 @@ fn record_gif(
     encoder.set_repeat(Repeat::Infinite).map_err(err)?;
     let mut pace = Pace { interval: GIF_INTERVAL, stop, pause, frames, elapsed, active: Duration::ZERO, misses: 0 };
     let written = capture_until(x, y, width, height, cursor, &mut pace, message, |frame| {
-        let mut pixels = frame.clone().into_raw();
+        let frame = fit_frame(frame, width, height);
+        let mut pixels = frame.into_raw();
         let mut gif_frame = Frame::from_rgba_speed(width as u16, height as u16, &mut pixels, 10);
         gif_frame.delay = 10;
         encoder.write_frame(&gif_frame).map_err(err)
@@ -403,6 +432,14 @@ fn record_gif(
         return Err("没有采集到画面".into());
     }
     Ok(path)
+}
+
+struct Mp4Pipe {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    stderr: JoinHandle<Vec<u8>>,
+    width: u32,
+    height: u32,
 }
 
 fn record_mp4(
@@ -426,11 +463,30 @@ fn record_mp4(
     } else {
         dir.join(format!("shotlet-{id}.mp4"))
     };
-    let (mut child, mut stdin, stderr) = spawn_ffmpeg(&path, width, height)?;
+    let mut pipe: Option<Mp4Pipe> = None;
     let mut pace = Pace { interval: MP4_INTERVAL, stop, pause, frames, elapsed, active: Duration::ZERO, misses: 0 };
     let written = capture_until(x, y, width, height, cursor, &mut pace, message, |frame| {
-        stdin.write_all(frame.as_raw()).map_err(err)
+        if pipe.is_none() {
+            let enc_w = (frame.width() & !1).min(7680);
+            let enc_h = (frame.height() & !1).min(4320);
+            if enc_w < 8 || enc_h < 8 {
+                return Err("录制选区太小".into());
+            }
+            let (child, stdin, stderr) = spawn_ffmpeg(&path, enc_w, enc_h)?;
+            pipe = Some(Mp4Pipe { child, stdin, stderr, width: enc_w, height: enc_h });
+        }
+        let Some(active) = pipe.as_mut() else {
+            return Err("无法写入 ffmpeg".into());
+        };
+        let frame = fit_frame(frame, active.width, active.height);
+        active.stdin.write_all(frame.as_raw()).map_err(err)
     });
+    let Some(Mp4Pipe { mut child, stdin, stderr, .. }) = pipe else {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("已取消".into());
+        }
+        return Err(written.err().unwrap_or_else(|| "没有采集到画面".into()));
+    };
     drop(stdin);
     if cancelled.load(Ordering::Acquire) {
         let _ = child.kill();
@@ -451,9 +507,10 @@ fn record_mp4(
 }
 
 fn spawn_ffmpeg(path: &Path, width: u32, height: u32) -> Result<(Child, std::process::ChildStdin, JoinHandle<Vec<u8>>), String> {
+    let ffmpeg = resolve_ffmpeg().ok_or_else(|| "没有找到 ffmpeg，请改用 GIF 或先安装 ffmpeg".to_string())?;
     let size = format!("{width}x{height}");
     let output = path.to_string_lossy().to_string();
-    let mut child = Command::new("ffmpeg")
+    let mut child = Command::new(&ffmpeg)
         .args([
             "-y",
             "-loglevel", "error",
@@ -519,11 +576,12 @@ fn mux_audio(video: &Path, wavs: &[PathBuf], output: &Path) -> Result<(), String
     if wavs.is_empty() {
         return Ok(());
     }
+    let ffmpeg = resolve_ffmpeg().ok_or_else(|| "没有找到 ffmpeg，请改用 GIF 或先安装 ffmpeg".to_string())?;
     let video_s = video.to_string_lossy().to_string();
     let output_s = output.to_string_lossy().to_string();
     let child = if wavs.len() == 1 {
         let wav_s = wavs[0].to_string_lossy().to_string();
-        Command::new("ffmpeg")
+        Command::new(&ffmpeg)
             .args([
                 "-y",
                 "-loglevel", "error",
@@ -545,7 +603,7 @@ fn mux_audio(video: &Path, wavs: &[PathBuf], output: &Path) -> Result<(), String
     } else {
         let mic = wavs[0].to_string_lossy().to_string();
         let speaker = wavs[1].to_string_lossy().to_string();
-        Command::new("ffmpeg")
+        Command::new(&ffmpeg)
             .args([
                 "-y",
                 "-loglevel", "error",
@@ -587,7 +645,10 @@ fn wait_ffmpeg(child: Child, label: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_size, normalize_request, GIF_INTERVAL, LIMIT, MP4_INTERVAL};
+    use gif::Frame;
+    use image::{Rgba, RgbaImage};
+
+    use super::{fit_frame, fit_size, normalize_request, GIF_INTERVAL, LIMIT, MP4_INTERVAL};
 
     #[test]
     fn gif_drops_audio_and_keeps_the_cursor_choice() {
@@ -627,5 +688,26 @@ mod tests {
         assert_eq!(fit_size(1919, 1080, true).unwrap(), (1918, 1080));
         assert_eq!(fit_size(1919, 1080, false).unwrap(), (1919, 1080));
         assert!(fit_size(7, 40, true).is_err());
+    }
+
+    #[test]
+    fn fit_frame_keeps_exact_crops_odd_and_scales_retina() {
+        let exact = RgbaImage::from_pixel(40, 30, Rgba([1, 2, 3, 255]));
+        assert_eq!(fit_frame(exact, 40, 30).dimensions(), (40, 30));
+
+        let odd = RgbaImage::from_pixel(41, 31, Rgba([1, 2, 3, 255]));
+        assert_eq!(fit_frame(odd, 40, 30).dimensions(), (40, 30));
+
+        let retina = RgbaImage::from_pixel(800, 600, Rgba([10, 20, 30, 255]));
+        assert_eq!(fit_frame(retina, 400, 300).dimensions(), (400, 300));
+    }
+
+    #[test]
+    fn gif_frame_encoding_accepts_retina_capture() {
+        let retina = RgbaImage::from_pixel(800, 600, Rgba([10, 20, 30, 255]));
+        let fitted = fit_frame(retina, 400, 300);
+        let mut pixels = fitted.into_raw();
+        let frame = Frame::from_rgba_speed(400, 300, &mut pixels, 10);
+        assert_eq!((frame.width, frame.height), (400, 300));
     }
 }

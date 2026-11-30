@@ -11,6 +11,7 @@ pub fn paint_cursor(image: &mut RgbaImage, origin_x: i32, origin_y: i32) {
     }
 }
 
+#[cfg(any(windows, test))]
 pub fn blend_pixel(dst: &mut [u8; 4], r: u8, g: u8, b: u8, a: u8) {
     if a == 0 {
         return;

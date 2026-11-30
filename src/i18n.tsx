@@ -47,6 +47,7 @@ const copy = {
   scrollCopy: ["完成并复制", "Copy"],
   scrollStitched: ["已拼接", "Stitched"],
   record: ["录制", "Record"],
+  recordTitle: ["区域录制", "Screen Recording"],
   recordFormat: ["格式", "Format"],
   recordAudio: ["声音", "Audio"],
   recordMute: ["关", "Off"],

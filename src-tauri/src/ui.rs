@@ -9,6 +9,8 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
+#[cfg(target_os = "macos")]
+use tauri::LogicalPosition;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::capture::{self, FrozenCapture};
@@ -25,7 +27,9 @@ static OVERLAY_OPEN: AtomicBool = AtomicBool::new(false);
 /// The user closed the home window. A capture must not show it again.
 static HOME_DISMISSED: AtomicBool = AtomicBool::new(false);
 /// The app that was in front before the overlay took focus.
+#[cfg(windows)]
 static PRIOR_FOREGROUND: Mutex<isize> = Mutex::new(0);
+#[cfg(windows)]
 static OVERLAY_HWNDS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 /// Open flag and the follower's park. The flag is written while the mutex is held
 /// so a close cannot be missed between the check and the wait.
@@ -505,24 +509,25 @@ fn hand_pixels(app: &AppHandle, label: &str, frozen: &FrozenCapture, slot: usize
     crate::preview_buffer::post(&window, path, slot, generation);
 }
 
+#[cfg(windows)]
 fn note_overlay_hwnds(app: &AppHandle) {
     let mut keys = Vec::new();
-    #[cfg(windows)]
-    {
-        for label in overlay_labels(app) {
-            let Some(window) = app.get_webview_window(&label) else { continue };
-            if !overlay_on_screen(&window) {
-                continue;
-            }
-            if let Ok(hwnd) = window.hwnd() {
-                keys.push(hwnd.0 as isize);
-            }
+    for label in overlay_labels(app) {
+        let Some(window) = app.get_webview_window(&label) else { continue };
+        if !overlay_on_screen(&window) {
+            continue;
+        }
+        if let Ok(hwnd) = window.hwnd() {
+            keys.push(hwnd.0 as isize);
         }
     }
     if let Ok(mut slot) = OVERLAY_HWNDS.lock() {
         *slot = keys;
     }
 }
+
+#[cfg(not(windows))]
+fn note_overlay_hwnds(_app: &AppHandle) {}
 
 fn overlay_has_foreground() -> bool {
     #[cfg(windows)]
@@ -973,6 +978,7 @@ pub fn close_overlay(app: &AppHandle) {
 fn dismiss_overlay(app: &AppHandle) {
     set_overlay_open(false);
     capture::release_previews();
+    #[cfg(windows)]
     if let Ok(mut slot) = OVERLAY_HWNDS.lock() {
         slot.clear();
     }
@@ -1635,8 +1641,8 @@ fn uncloak_pin(window: &WebviewWindow) {
     let _ = window;
 }
 
-const RECORDER_W: f64 = 400.0;
-const RECORDER_H: f64 = 248.0;
+const RECORDER_W: f64 = 368.0;
+const RECORDER_H: f64 = 224.0;
 
 fn recorder_origin(x: i32, y: i32, height: u32) -> (i32, i32) {
     let bar_w = RECORDER_W as i32;
@@ -1663,11 +1669,35 @@ fn recorder_origin(x: i32, y: i32, height: u32) -> (i32, i32) {
     (bar_x, bar_y)
 }
 
+fn set_desktop_pos(window: &WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        window.set_position(LogicalPosition::new(f64::from(x), f64::from(y))).map_err(err)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.set_position(PhysicalPosition::new(x, y)).map_err(err)
+    }
+}
+
+fn set_desktop_size(window: &WebviewWindow, width: u32, height: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        window.set_size(LogicalSize::new(f64::from(width), f64::from(height))).map_err(err)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.set_size(PhysicalSize::new(width, height)).map_err(err)
+    }
+}
+
 fn place_recorder_window(window: &WebviewWindow, x: i32, y: i32) -> Result<(), String> {
-    window.set_position(PhysicalPosition::new(x, y)).map_err(err)?;
+    set_desktop_pos(window, x, y)?;
     window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H + 1.0)).map_err(err)?;
     window.show().map_err(err)?;
     window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H)).map_err(err)?;
+    let _ = window.set_always_on_top(true);
+    #[cfg(not(target_os = "macos"))]
     let _ = window.set_focus();
     Ok(())
 }
@@ -1681,15 +1711,18 @@ fn present_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), 
         .title("Shotlet 录制")
         .decorations(false)
         .shadow(false)
+        .transparent(true)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .accept_first_mouse(true)
         .resizable(false)
         .skip_taskbar(true)
         .visible(false)
         .inner_size(RECORDER_W, RECORDER_H)
-        .min_inner_size(280.0, 96.0)
-        .background_color(tauri::utils::config::Color(28, 25, 21, 255))
+        .min_inner_size(260.0, 48.0)
+        .background_color(tauri::utils::config::Color(0, 0, 0, 0))
         .initialization_script(
-            "window.__SHOTLET_VIEW__='recorder';document.addEventListener('DOMContentLoaded',function(){document.documentElement.style.background='#1c1915';document.body.style.margin='0';document.body.style.background='#1c1915';document.body.style.color='#fff';});",
+            "window.__SHOTLET_VIEW__='recorder';document.documentElement.style.background='transparent';document.addEventListener('DOMContentLoaded',function(){document.body.style.margin='0';document.body.style.background='transparent';document.body.style.color='#fff';});",
         )
         .on_page_load(|window, payload| {
             if !matches!(payload.event(), PageLoadEvent::Finished) {
@@ -1697,6 +1730,8 @@ fn present_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), 
             }
             let _ = window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H));
             let _ = window.show();
+            let _ = window.set_always_on_top(true);
+            #[cfg(not(target_os = "macos"))]
             let _ = window.set_focus();
         })
         .build()
@@ -2020,6 +2055,7 @@ fn open_ring(app: &AppHandle, label: &str, query: &str, place: FramePlace) -> Re
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .visible(false)
         .focused(false)
@@ -2035,16 +2071,16 @@ fn open_ring(app: &AppHandle, label: &str, query: &str, place: FramePlace) -> Re
             if !matches!(payload.event(), PageLoadEvent::Finished) {
                 return;
             }
-            let _ = window.set_position(PhysicalPosition::new(place.x, place.y));
-            let _ = window.set_size(PhysicalSize::new(place.w, place.h));
+            let _ = set_desktop_pos(&window, place.x, place.y);
+            let _ = set_desktop_size(&window, place.w, place.h);
             clip_frame_ring(&window, place.w, place.h, place.hole_x, place.hole_y, place.hole_w, place.hole_h);
             let _ = window.set_ignore_cursor_events(true);
             let _ = window.show();
         })
         .build()
         .map_err(err)?;
-    let _ = window.set_position(PhysicalPosition::new(place.x, place.y));
-    let _ = window.set_size(PhysicalSize::new(place.w, place.h));
+    let _ = set_desktop_pos(&window, place.x, place.y);
+    let _ = set_desktop_size(&window, place.w, place.h);
     clip_frame_ring(&window, place.w, place.h, place.hole_x, place.hole_y, place.hole_w, place.hole_h);
     let _ = window.set_ignore_cursor_events(true);
     window.show().map_err(err)?;

@@ -26,7 +26,12 @@ impl AudioCapture {
         let wav_thread = wav.clone();
         let (tx, rx) = mpsc::channel();
         let thread = thread::spawn(move || capture_loop(&kind_thread, &wav_thread, &stop_thread, &pause, &tx));
-        match rx.recv_timeout(Duration::from_secs(3)) {
+        let timeout = if cfg!(target_os = "macos") {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_secs(3)
+        };
+        match rx.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(Self { stop, thread: Some(thread), wav }),
             Ok(Err(error)) => {
                 let _ = thread.join();
@@ -72,13 +77,99 @@ fn capture_loop(kind: &str, wav: &Path, stop: &AtomicBool, pause: &AtomicBool, r
     {
         windows_capture(kind, wav, stop, pause, ready)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_capture(kind, wav, stop, pause, ready)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (wav, stop, pause);
         let error = kind_error(kind, "当前系统不能录制声音");
         let _ = ready.send(Err(error.clone()));
         Err(error)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_capture(
+    kind: &str,
+    wav: &Path,
+    stop: &AtomicBool,
+    pause: &AtomicBool,
+    ready: &mpsc::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    use std::ffi::{CStr, CString};
+    use std::os::raw::{c_char, c_int, c_void};
+
+    unsafe extern "C" {
+        fn shotlet_audio_start(kind: *const c_char, wav_path: *const c_char, error_out: *mut *mut c_char) -> *mut c_void;
+        fn shotlet_audio_set_paused(handle: *mut c_void, paused: c_int);
+        fn shotlet_audio_finish(handle: *mut c_void, error_out: *mut *mut c_char) -> c_int;
+        fn shotlet_audio_free_error(ptr: *mut c_char);
+    }
+
+    unsafe fn take_error(ptr: *mut c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let message = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { shotlet_audio_free_error(ptr) };
+        message
+    }
+
+    if let Some(parent) = wav.parent() {
+        if let Err(error) = std::fs::create_dir_all(parent).map_err(err) {
+            let error = kind_error(kind, &error);
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    }
+    let kind_c = match CString::new(kind) {
+        Ok(value) => value,
+        Err(_) => {
+            let error = kind_error(kind, "无效的音频类型");
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
+    let wav_str = wav.to_string_lossy();
+    let wav_c = match CString::new(wav_str.as_ref()) {
+        Ok(value) => value,
+        Err(_) => {
+            let error = kind_error(kind, "无效的音频路径");
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
+
+    let mut err_ptr: *mut c_char = std::ptr::null_mut();
+    let handle = unsafe { shotlet_audio_start(kind_c.as_ptr(), wav_c.as_ptr(), &mut err_ptr) };
+    if handle.is_null() {
+        let detail = unsafe { take_error(err_ptr) };
+        let error = kind_error(kind, if detail.is_empty() { "初始化失败" } else { &detail });
+        let _ = ready.send(Err(error.clone()));
+        return Err(error);
+    }
+
+    let _ = ready.send(Ok(()));
+    let started = std::time::Instant::now();
+    let mut last_paused = false;
+    while !stop.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(6 * 60 * 60) {
+        let paused = pause.load(Ordering::Relaxed);
+        if paused != last_paused {
+            unsafe { shotlet_audio_set_paused(handle, c_int::from(paused)) };
+            last_paused = paused;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let mut finish_err: *mut c_char = std::ptr::null_mut();
+    let code = unsafe { shotlet_audio_finish(handle, &mut finish_err) };
+    if code != 0 {
+        let detail = unsafe { take_error(finish_err) };
+        return Err(if detail.is_empty() { "没有采到声音".into() } else { detail });
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

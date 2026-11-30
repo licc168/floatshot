@@ -1398,7 +1398,7 @@ pub fn open_recording(
         point_h.round().max(0.0) as u32,
     );
     let planned = record_session::place(&app.state::<AppState>(), f64::from(x), f64::from(y), f64::from(w), f64::from(h))?;
-    match ui::on_main_wait(&app, move |app| {
+    match ui::on_main_wait_for(&app, std::time::Duration::from_secs(8), move |app| {
         ui::hide_overlay(app);
         let _ = ui::open_record_border(app, planned.x, planned.y, planned.width, planned.height);
         ui::open_recorder(app, planned.x, planned.y, planned.height)
@@ -1407,6 +1407,7 @@ pub fn open_recording(
         Ok(Err(error)) | Err(error) => {
             record_session::clear_pending(&app.state::<AppState>());
             ui::close_record_border(&app);
+            ui::close_recorder(&app);
             Err(error)
         }
     }

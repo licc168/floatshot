@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Shotlet 需要录屏权限来截取屏幕内容。</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Shotlet 需要麦克风权限来录制您的声音。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Shotlet 需要系统录音权限来录制播放中的声音。</string>
+</dict>
+</plist>

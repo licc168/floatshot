@@ -405,11 +405,11 @@ fn http_send(method: &str, url: &str, key: &str, body: Option<&[u8]>) -> Result<
             Ok(response) => {
                 let status = response.status();
                 let text = response.into_string().map_err(|error| error.to_string())?;
-                Ok((status, text))
+                Ok((u32::from(status), text))
             }
             Err(ureq::Error::Status(status, response)) => {
                 let text = response.into_string().unwrap_or_default();
-                Ok((status, text))
+                Ok((u32::from(status), text))
             }
             Err(error) => Err(format!("连不上接口：{error}")),
         }

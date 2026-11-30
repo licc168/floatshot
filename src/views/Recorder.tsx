@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { beginRecording, ffmpegAvailable, isTauri, recordingStatus, setRecordingPaused, stopRecording, type RecordAudio, type RecordingState } from "../api";
 import { useI18n } from "../i18n";
 
@@ -7,6 +7,7 @@ const IDLE: RecordingState = {
   paused: false,
   done: false,
   ready: true,
+  audioSupported: false,
   elapsedMs: 0,
   limitMs: 3_600_000,
   width: 0,
@@ -14,6 +15,76 @@ const IDLE: RecordingState = {
   frames: 0,
   message: "",
 };
+
+function SpeakerIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+    </svg>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="11" rx="3" />
+      <path d="M5 10.5a7 7 0 0 0 14 0" />
+      <path d="M12 17.5V21" />
+      <path d="M8.5 21h7" />
+    </svg>
+  );
+}
+
+function CursorIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 3l14 7.2-6 1.9-3.1 6.1L5 3z" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
+      <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
+    </svg>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M7 4.8a1 1 0 0 1 1.5-.86l11 6.4a1 1 0 0 1 0 1.72l-11 6.4A1 1 0 0 1 7 17.6V4.8z" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="14" rx="2.5" />
+    </svg>
+  );
+}
+
+function RecordDotIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="12" cy="12" r="6" />
+    </svg>
+  );
+}
 
 export function Recorder() {
   const { t } = useI18n();
@@ -26,6 +97,17 @@ export function Recorder() {
   const [message, setMessage] = useState("");
   const [starting, setStarting] = useState(false);
   const [live, setLive] = useState(false);
+  const stoppingRef = useRef(false);
+
+  const finishRecording = useCallback(() => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setMessage(t("recordSaving"));
+    stopRecording().then(() => closeRecorder()).catch((error: unknown) => {
+      stoppingRef.current = false;
+      setMessage(error instanceof Error ? error.message : String(error));
+    });
+  }, [t]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -33,29 +115,34 @@ export function Recorder() {
       setFfmpeg(ready);
       if (!ready) setFormat("gif");
     }).catch(() => setFormat("gif"));
-    void resize(false);
   }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
-    const timer = window.setInterval(() => {
+    const poll = () => {
       recordingStatus().then((next) => {
         setStatus(next);
         if (next.message) setMessage(next.message);
       }).catch((error: unknown) => {
         setMessage(error instanceof Error ? error.message : String(error));
       });
-    }, 300);
+    };
+    poll();
+    const timer = window.setInterval(poll, 300);
     return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
     if (!status.done) return;
-    setMessage(t("recordSaving"));
-    stopRecording().then(() => closeRecorder()).catch((error: unknown) => {
-      setMessage(error instanceof Error ? error.message : String(error));
-    });
-  }, [status.done, t]);
+    finishRecording();
+  }, [status.done, finishRecording]);
+
+  const isLive = live || status.running || status.paused || status.done;
+  const hasMessage = message.trim().length > 0;
+
+  useEffect(() => {
+    void resize(isLive, hasMessage);
+  }, [isLive, hasMessage]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -69,61 +156,153 @@ export function Recorder() {
     return () => window.removeEventListener("keydown", onKey);
   }, [status.running, status.paused]);
 
-  const audioOn = format === "mp4";
+  const audioSupported = status.audioSupported === true;
+  const audioOn = format === "mp4" && audioSupported;
   const fps = format === "gif" ? 10 : 30;
   const width = status.width;
   const height = status.height;
+  const hint = !ffmpeg
+    ? t("recordNeedFfmpeg")
+    : format === "gif"
+      ? t("recordGifSilent")
+      : audioOn && speaker
+        ? t("recordSpeakerHint")
+        : "";
 
-  if (live || status.running || status.paused || status.done) {
+  if (isLive) {
     return (
-      <div className="recorder recording">
-        <div className="recorder-main" onPointerDown={() => void drag()}>
-          <span className={status.paused ? "dot paused" : "dot"} />
-          <strong>{clock(status.elapsedMs)}  /  {clock(status.limitMs || 3_600_000)}</strong>
+      <div className={hasMessage ? "recorder recording has-msg" : "recorder recording"}>
+        <div className="rec-bar-row">
+          <div className="recorder-main" onPointerDown={() => void drag()}>
+            <span className={status.paused ? "dot paused" : "dot"} />
+            <strong className="clock">{clock(status.elapsedMs)}</strong>
+            <span className="fmt-pill">{format.toUpperCase()}</span>
+          </div>
+          <span className="rec-divider" />
+          <button
+            type="button"
+            className="bar-btn pause"
+            title={status.paused ? t("recordResume") : t("recordPause")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => {
+              void setRecordingPaused(!status.paused);
+            }}
+          >
+            {status.paused ? <PlayIcon /> : <PauseIcon />}
+            <span>{status.paused ? t("recordResume") : t("recordPause")}</span>
+          </button>
+          <button
+            type="button"
+            className="bar-btn stop"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={finishRecording}
+          >
+            <StopIcon />
+            <span>{t("recordEnd")}</span>
+          </button>
         </div>
-        <button type="button" className="pause" title={status.paused ? t("recordResume") : t("recordPause")} onPointerDown={(event) => event.stopPropagation()} onClick={() => {
-          void setRecordingPaused(!status.paused);
-        }}>{status.paused ? t("recordResume") : t("recordPause")}</button>
-        <button type="button" className="stop" onPointerDown={(event) => event.stopPropagation()} onClick={() => {
-          setMessage(t("recordSaving"));
-          stopRecording().then(() => closeRecorder()).catch((error: unknown) => {
-            setMessage(error instanceof Error ? error.message : String(error));
-          });
-        }}>{t("recordEnd")}</button>
-        {message && <small>{message}</small>}
+        {hasMessage && <small className="rec-msg">{message}</small>}
       </div>
     );
   }
 
   return (
-    <div className="recorder ready">
-      <button type="button" className="start" disabled={starting} onClick={() => {
-        const audio: RecordAudio = !audioOn ? "none" : speaker && mic ? "both" : speaker ? "speaker" : mic ? "mic" : "none";
-        setStarting(true);
-        setMessage("");
-        void beginRecording(format, audio, cursor).then(() => {
-          setLive(true);
-          return resize(true);
-        }).catch((error: unknown) => {
-          setMessage(error instanceof Error ? error.message : String(error));
-        }).finally(() => setStarting(false));
-      }}>{t("recordStart")}</button>
-      <div className="choice">
+    <div className={hasMessage ? "recorder ready has-msg" : "recorder ready"}>
+      <div className="rec-head" onPointerDown={() => void drag()}>
+        <div className="rec-title">
+          <span className="dot" />
+          <span>{t("recordTitle")}</span>
+        </div>
+        <div className="rec-head-right">
+          {width > 0 && (
+            <span className="meta-pill">
+              {width} × {height} · {fps} FPS
+            </span>
+          )}
+          <button
+            type="button"
+            className="icon-close"
+            title={t("cancel")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => void closeRecorder()}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+
+      <div className="rec-row">
         <span className="label">{t("recordFormat")}</span>
-        <button type="button" className={format === "mp4" ? "seg on" : "seg"} disabled={!ffmpeg} title={ffmpeg ? "MP4" : t("recordNeedFfmpeg")} onClick={() => setFormat("mp4")}>MP4</button>
-        <button type="button" className={format === "gif" ? "seg on" : "seg"} onClick={() => setFormat("gif")}>GIF</button>
+        <div className="seg-pill">
+          <button
+            type="button"
+            className={format === "mp4" ? "seg on" : "seg"}
+            disabled={!ffmpeg}
+            title={ffmpeg ? "MP4" : t("recordNeedFfmpeg")}
+            onClick={() => setFormat("mp4")}
+          >
+            MP4
+          </button>
+          <button
+            type="button"
+            className={format === "gif" ? "seg on" : "seg"}
+            onClick={() => setFormat("gif")}
+          >
+            GIF
+          </button>
+        </div>
       </div>
+
       <div className="toggles">
-        <button type="button" className={speaker && audioOn ? "seg on" : "seg"} disabled={!audioOn} onClick={() => setSpeaker((value) => !value)}>{t("recordSpeaker")}</button>
-        <button type="button" className={mic && audioOn ? "seg on" : "seg"} disabled={!audioOn} onClick={() => setMic((value) => !value)}>{t("recordMic")}</button>
-        <button type="button" className={cursor ? "seg on" : "seg"} onClick={() => setCursor((value) => !value)}>{t("recordCursor")}</button>
+        <button
+          type="button"
+          className={speaker && audioOn ? "chip on" : "chip"}
+          disabled={!audioOn}
+          onClick={() => setSpeaker((value) => !value)}
+        >
+          <SpeakerIcon />
+          <span>{t("recordSpeaker")}</span>
+        </button>
+        <button
+          type="button"
+          className={mic && audioOn ? "chip on" : "chip"}
+          disabled={!audioOn}
+          onClick={() => setMic((value) => !value)}
+        >
+          <MicIcon />
+          <span>{t("recordMic")}</span>
+        </button>
+        <button
+          type="button"
+          className={cursor ? "chip on" : "chip"}
+          onClick={() => setCursor((value) => !value)}
+        >
+          <CursorIcon />
+          <span>{t("recordCursor")}</span>
+        </button>
       </div>
-      <p className="meta">{format.toUpperCase()}{width > 0 ? ` · ${width} × ${height}` : ""} · {fps} FPS</p>
-      {!ffmpeg && <p className="hint">{t("recordNeedFfmpeg")}</p>}
-      {format === "gif" && <p className="hint">{t("recordGifSilent")}</p>}
-      {audioOn && speaker && <p className="hint">{t("recordSpeakerHint")}</p>}
-      {message && <small>{message}</small>}
-      <button type="button" className="ghost" onClick={() => void closeRecorder()}>{t("cancel")}</button>
+
+      {hint && <p className="hint">{hint}</p>}
+      {hasMessage && <small className="rec-msg">{message}</small>}
+
+      <button
+        type="button"
+        className="start"
+        disabled={starting}
+        onClick={() => {
+          const audio: RecordAudio = !audioOn ? "none" : speaker && mic ? "both" : speaker ? "speaker" : mic ? "mic" : "none";
+          setStarting(true);
+          setMessage("");
+          void beginRecording(format, audio, cursor).then(() => {
+            setLive(true);
+          }).catch((error: unknown) => {
+            setMessage(error instanceof Error ? error.message : String(error));
+          }).finally(() => setStarting(false));
+        }}
+      >
+        <RecordDotIcon />
+        <span>{t("recordStart")}</span>
+      </button>
     </div>
   );
 }
@@ -136,11 +315,13 @@ function clock(ms: number): string {
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
 }
 
-async function resize(recording: boolean) {
+async function resize(recording: boolean, hasMessage: boolean) {
   if (!isTauri()) return;
   const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
   const win = getCurrentWindow();
-  await win.setSize(new LogicalSize(400, recording ? 64 : 248));
+  const width = recording ? 328 : 368;
+  const height = recording ? (hasMessage ? 82 : 54) : (hasMessage ? 246 : 224);
+  await win.setSize(new LogicalSize(width, height));
   await win.show();
 }
 

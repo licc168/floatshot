@@ -24,10 +24,10 @@ base64 = { workspace = true }
 dirs = { workspace = true }
 image = { workspace = true }
 ureq = { version = "2.12", features = ["json"] }
-winreg = "0.55"
 shotlet-core = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",

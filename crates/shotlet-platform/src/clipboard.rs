@@ -1,5 +1,6 @@
 use image::RgbaImage;
 
+#[cfg(windows)]
 use crate::err;
 
 pub fn place(png: &[u8], image: &RgbaImage) -> Result<(), String> {

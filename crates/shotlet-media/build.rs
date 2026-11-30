@@ -17,7 +17,7 @@ fn compile_macos_helpers() {
     let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let arch = macos_clang_arch();
     let mut objects = Vec::new();
-    for name in ["ocr_mac.m"] {
+    for name in ["ocr_mac.m", "audio_mac.m"] {
         let source = manifest.join("macos").join(name);
         println!("cargo:rerun-if-changed={}", source.display());
         let object = out_dir.join(name.replace(".m", ".o"));
@@ -55,5 +55,10 @@ fn compile_macos_helpers() {
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=Vision");
     println!("cargo:rustc-link-lib=framework=CoreGraphics");
+    println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=CoreMedia");
+    println!("cargo:rustc-link-lib=framework=CoreAudio");
+    println!("cargo:rustc-link-lib=framework=AudioToolbox");
+    println!("cargo:rustc-link-lib=framework=ScreenCaptureKit");
     println!("cargo:rustc-link-lib=objc");
 }

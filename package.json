@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test src/lib/selection.test.ts src/lib/stroke.test.ts src/lib/pin.test.ts src/lib/filename.test.ts src/editor/model.test.ts src/editor/draw.test.ts src/editor/dock.test.ts src/editor/beautify.test.ts src/editor/replaceText.test.ts scripts/architecture.test.mjs scripts/app-version.test.mjs scripts/trace-summary.test.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "setup:mac-cert": "bash scripts/macos-setup-dev-cert.sh",
+    "dev:mac": "node scripts/dev-mac.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

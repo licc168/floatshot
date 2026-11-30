@@ -708,14 +708,19 @@ pub fn capture_rect(x: i32, y: i32, width: u32, height: u32) -> Result<RgbaImage
     }
     let mut canvas = RgbaImage::new(width, height);
     for hit in hits {
-        let shot = monitors[hit.index]
+        let hit_w = (hit.x1 - hit.x0) as u32;
+        let hit_h = (hit.y1 - hit.y0) as u32;
+        let mut shot = monitors[hit.index]
             .capture_region(
                 (hit.x0 - hit.mx) as u32,
                 (hit.y0 - hit.my) as u32,
-                (hit.x1 - hit.x0) as u32,
-                (hit.y1 - hit.y0) as u32,
+                hit_w,
+                hit_h,
             )
             .map_err(err)?;
+        if shot.width() != hit_w || shot.height() != hit_h {
+            shot = imageops::resize(&shot, hit_w, hit_h, imageops::FilterType::Triangle);
+        }
         blit_rgba(&mut canvas, &shot, (hit.x0 - x) as i64, (hit.y0 - y) as i64);
     }
     Ok(canvas)

@@ -792,6 +792,7 @@ export type RecordingState = {
   paused: boolean;
   done: boolean;
   ready: boolean;
+  audioSupported?: boolean;
   elapsedMs: number;
   limitMs: number;
   width: number;
@@ -801,7 +802,7 @@ export type RecordingState = {
 };
 
 export async function recordingStatus(): Promise<RecordingState> {
-  if (!isTauri()) return { running: false, paused: false, done: false, ready: true, elapsedMs: 0, limitMs: 3_600_000, width: 0, height: 0, frames: 0, message: "" };
+  if (!isTauri()) return { running: false, paused: false, done: false, ready: true, audioSupported: false, elapsedMs: 0, limitMs: 3_600_000, width: 0, height: 0, frames: 0, message: "" };
   return call("recording_status");
 }
 
