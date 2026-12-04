@@ -30,12 +30,51 @@ fn default_preview_corner() -> String { "br".into() }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowInfo {
+    #[serde(default)]
+    pub id: u64,
     pub title: String,
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
     pub z: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LivePinStatus {
+    Live,
+    Paused,
+    Minimized,
+    Closed,
+    Error,
+}
+
+impl LivePinStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Paused => "paused",
+            Self::Minimized => "minimized",
+            Self::Closed => "closed",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePinInfo {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub fps: u32,
+    pub paused: bool,
+    pub topmost: bool,
+    pub all_workspaces: bool,
+    pub status: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Clone, Serialize)]

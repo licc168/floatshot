@@ -84,3 +84,124 @@ export function isDoubleClick(prev: ClickStamp | null, next: ClickStamp, maxMs =
   const dy = next.y - prev.y;
   return dx * dx + dy * dy <= maxDist * maxDist;
 }
+
+export type LiveWindowCandidate = {
+  id?: number;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  z: number;
+};
+
+export type LiveWindowMatch = {
+  window: LiveWindowCandidate & { id: number };
+  crop: { x: number; y: number; w: number; h: number } | null;
+};
+
+function intersectArea(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+): number {
+  const x0 = Math.max(a.x, b.x);
+  const y0 = Math.max(a.y, b.y);
+  const x1 = Math.min(a.x + a.w, b.x + b.w);
+  const y1 = Math.min(a.y + a.h, b.y + b.h);
+  if (x1 <= x0 || y1 <= y0) return 0;
+  return (x1 - x0) * (y1 - y0);
+}
+
+function isFullWindowMatch(
+  region: { x: number; y: number; w: number; h: number },
+  win: LiveWindowCandidate,
+): boolean {
+  return Math.abs(region.x - win.x) <= 3
+    && Math.abs(region.y - win.y) <= 3
+    && Math.abs(region.w - win.width) <= 3
+    && Math.abs(region.h - win.height) <= 3;
+}
+
+function toWindowCrop(
+  region: { x: number; y: number; w: number; h: number },
+  win: LiveWindowCandidate,
+): { x: number; y: number; w: number; h: number } | null {
+  if (isFullWindowMatch(region, win)) return null;
+  return {
+    x: Math.round(region.x - win.x),
+    y: Math.round(region.y - win.y),
+    w: Math.max(1, Math.round(region.w)),
+    h: Math.max(1, Math.round(region.h)),
+  };
+}
+
+/**
+ * Resolve whether a Live Pin selection belongs to a specific app window (so covering
+ * that app does not leak another app's pixels) or should track the screen region.
+ */
+export function resolveLiveTargetWindow(
+  region: { x: number; y: number; w: number; h: number },
+  screenSize: Size,
+  windows: LiveWindowCandidate[],
+  clickedWin: LiveWindowCandidate | null,
+): LiveWindowMatch | null {
+  const regionArea = Math.max(1, region.w * region.h);
+
+  if (clickedWin && (clickedWin.id ?? 0) > 0 && clickedWin.width > 0 && clickedWin.height > 0) {
+    const overlap = intersectArea(region, {
+      x: clickedWin.x,
+      y: clickedWin.y,
+      w: clickedWin.width,
+      h: clickedWin.height,
+    });
+    if (overlap >= regionArea * 0.5) {
+      return {
+        window: clickedWin as LiveWindowCandidate & { id: number },
+        crop: toWindowCrop(region, clickedWin),
+      };
+    }
+  }
+
+  if (
+    region.x <= 2
+    && region.y <= 2
+    && region.w >= screenSize.w - 4
+    && region.h >= screenSize.h - 4
+  ) {
+    return null;
+  }
+
+  const cx = region.x + region.w / 2;
+  const cy = region.y + region.h / 2;
+  const valid = windows
+    .filter((win): win is LiveWindowCandidate & { id: number } =>
+      (win.id ?? 0) > 0 && win.width > 0 && win.height > 0,
+    )
+    .sort((a, b) => a.z - b.z);
+
+  const topWin = valid.find(
+    (win) => cx >= win.x && cy >= win.y && cx <= win.x + win.width && cy <= win.y + win.height,
+  );
+  if (!topWin) return null;
+
+  const overlap = intersectArea(region, {
+    x: topWin.x,
+    y: topWin.y,
+    w: topWin.width,
+    h: topWin.height,
+  });
+  if (overlap < regionArea * 0.8) return null;
+
+  const occluded = valid.some(
+    (other) =>
+      other.id !== topWin.id
+      && other.z < topWin.z
+      && intersectArea(region, { x: other.x, y: other.y, w: other.width, h: other.height }) > regionArea * 0.2,
+  );
+  if (occluded) return null;
+
+  return {
+    window: topWin,
+    crop: toWindowCrop(region, topWin),
+  };
+}

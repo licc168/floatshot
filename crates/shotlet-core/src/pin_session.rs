@@ -6,6 +6,11 @@ use std::sync::{Arc, MutexGuard};
 
 use image::RgbaImage;
 
+pub use crate::capture::live::{
+    clamp_fps, LiveControls, LiveCrop, LiveEvent, LivePinInfo, LivePinStatus, LiveStatus,
+    LiveStream, LiveTarget,
+};
+
 pub type PinImage = Arc<RgbaImage>;
 
 use crate::state::AppState;
@@ -36,6 +41,55 @@ pub struct PinFrame {
     pub height: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeDir {
+    N,
+    S,
+    E,
+    W,
+    NE,
+    NW,
+    SE,
+    SW,
+}
+
+impl ResizeDir {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "n" => Some(Self::N),
+            "s" => Some(Self::S),
+            "e" => Some(Self::E),
+            "w" => Some(Self::W),
+            "ne" => Some(Self::NE),
+            "nw" => Some(Self::NW),
+            "se" => Some(Self::SE),
+            "sw" => Some(Self::SW),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResizeDrag {
+    pub dir: ResizeDir,
+    pub start_frame: PinFrame,
+    pub start_cursor: (i32, i32),
+    pub content_w: u32,
+    pub content_h: u32,
+}
+
+pub struct LivePinState {
+    pub kind: String,
+    pub title: String,
+    pub status: LivePinStatus,
+    pub source_status: LiveStatus,
+    pub topmost: bool,
+    pub all_workspaces: bool,
+    pub seq: u64,
+    pub stream: Option<LiveStream>,
+    pub controls: Arc<LiveControls>,
+}
+
 pub struct PinSlot {
     pub phase: PinPhase,
     pub group: u8,
@@ -45,6 +99,8 @@ pub struct PinSlot {
     pub file: Option<PathBuf>,
     pub cut: Option<PinCut>,
     pub frame: Option<PinFrame>,
+    pub resize: Option<ResizeDrag>,
+    pub live: Option<LivePinState>,
 }
 
 #[derive(Default)]
@@ -77,6 +133,8 @@ fn blank() -> PinSlot {
         file: None,
         cut: None,
         frame: None,
+        resize: None,
+        live: None,
     }
 }
 
@@ -141,6 +199,164 @@ pub fn assign(state: &AppState, label: &str, group: u8, image: Option<Arc<RgbaIm
     slot.base = None;
     slot.file = file;
     slot.cut = Some(cut);
+    slot.resize = None;
+    slot.live = None;
+}
+
+pub fn start_live(
+    target: LiveTarget,
+    fps: u32,
+    on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>,
+) -> Result<LiveStream, String> {
+    crate::capture::live::start(target, fps, on_event)
+}
+
+fn live_info_from_slot(label: &str, slot: &PinSlot) -> Option<LivePinInfo> {
+    let live = slot.live.as_ref()?;
+    let (width, height) = slot
+        .image
+        .as_ref()
+        .map(|img| (img.width(), img.height()))
+        .or_else(|| slot.cut.map(|cut| (cut.width, cut.height)))
+        .unwrap_or((1, 1));
+    let paused = live.controls.is_paused();
+    let status = if paused && live.source_status == LiveStatus::Live {
+        LivePinStatus::Paused
+    } else {
+        live.status
+    };
+    Some(LivePinInfo {
+        id: id_of(label).to_string(),
+        kind: live.kind.clone(),
+        title: live.title.clone(),
+        fps: live.controls.fps(),
+        paused,
+        topmost: live.topmost,
+        all_workspaces: live.all_workspaces,
+        status: status.as_str().to_string(),
+        width,
+        height,
+    })
+}
+
+pub fn attach_live(
+    state: &AppState,
+    label: &str,
+    kind: String,
+    title: String,
+    stream: LiveStream,
+    topmost: bool,
+    all_workspaces: bool,
+) {
+    let controls = stream.controls();
+    if let Some(slot) = book(state).slots.get_mut(label) {
+        slot.live = Some(LivePinState {
+            kind,
+            title,
+            status: LivePinStatus::Live,
+            source_status: LiveStatus::Live,
+            topmost,
+            all_workspaces,
+            seq: 0,
+            stream: Some(stream),
+            controls,
+        });
+    }
+}
+
+pub fn update_live_frame(state: &AppState, label: &str, image: PinImage) -> Option<(u64, u32, u32)> {
+    let mut book = book(state);
+    let slot = book.slots.get_mut(label)?;
+    let new_w = image.width().max(1);
+    let new_h = image.height().max(1);
+    if let Some((old_w, old_h)) = slot.image.as_ref().map(|prev| (prev.width().max(1), prev.height().max(1))) {
+        if (old_w != new_w || old_h != new_h)
+            && slot.live.as_ref().is_some_and(|live| live.kind == "window")
+        {
+            if let Some(cut) = slot.cut.as_mut() {
+                cut.width = ((cut.width as f64) * (new_w as f64 / old_w as f64)).round().max(1.0) as u32;
+                cut.height = ((cut.height as f64) * (new_h as f64 / old_h as f64)).round().max(1.0) as u32;
+            }
+        }
+    }
+    slot.image = Some(image);
+    let live = slot.live.as_mut()?;
+    live.seq = live.seq.saturating_add(1);
+    Some((live.seq, new_w, new_h))
+}
+
+pub fn set_live_status(state: &AppState, label: &str, source_status: LiveStatus) -> Option<LivePinInfo> {
+    let mut book = book(state);
+    let slot = book.slots.get_mut(label)?;
+    let live = slot.live.as_mut()?;
+    live.source_status = source_status;
+    live.status = match source_status {
+        LiveStatus::Live => LivePinStatus::Live,
+        LiveStatus::Minimized => LivePinStatus::Minimized,
+        LiveStatus::Closed => {
+            live.stream.take();
+            LivePinStatus::Closed
+        }
+    };
+    live_info_from_slot(label, slot)
+}
+
+pub fn set_live_paused(state: &AppState, id_or_label: &str, paused: bool) -> Option<LivePinInfo> {
+    let key = label_of(id_or_label);
+    let mut book = book(state);
+    let slot = book.slots.get_mut(&key)?;
+    let live = slot.live.as_mut()?;
+    live.controls.set_paused(paused);
+    live_info_from_slot(&key, slot)
+}
+
+pub fn set_live_fps(state: &AppState, id_or_label: &str, fps: u32) -> Option<LivePinInfo> {
+    let key = label_of(id_or_label);
+    let mut book = book(state);
+    let slot = book.slots.get_mut(&key)?;
+    let live = slot.live.as_mut()?;
+    live.controls.set_fps(fps);
+    live_info_from_slot(&key, slot)
+}
+
+pub fn set_live_flags(
+    state: &AppState,
+    id_or_label: &str,
+    topmost: Option<bool>,
+    all_workspaces: Option<bool>,
+) -> Option<LivePinInfo> {
+    let key = label_of(id_or_label);
+    let mut book = book(state);
+    let slot = book.slots.get_mut(&key)?;
+    let live = slot.live.as_mut()?;
+    if let Some(value) = topmost {
+        live.topmost = value;
+    }
+    if let Some(value) = all_workspaces {
+        live.all_workspaces = value;
+    }
+    live_info_from_slot(&key, slot)
+}
+
+pub fn live_info(state: &AppState, id_or_label: &str) -> Option<LivePinInfo> {
+    let key = label_of(id_or_label);
+    let book = book(state);
+    let slot = book.slots.get(&key)?;
+    live_info_from_slot(&key, slot)
+}
+
+pub fn is_live(state: &AppState, id_or_label: &str) -> bool {
+    let key = label_of(id_or_label);
+    book(state).slots.get(&key).is_some_and(|slot| slot.live.is_some())
+}
+
+pub fn live_topmost(state: &AppState, id_or_label: &str) -> bool {
+    let key = label_of(id_or_label);
+    book(state)
+        .slots
+        .get(&key)
+        .and_then(|slot| slot.live.as_ref())
+        .map_or(true, |live| live.topmost)
 }
 
 pub fn note_base(state: &AppState, label: &str, base: PinImage) {
@@ -229,6 +445,110 @@ pub fn zoomed_frame(content_w: u32, content_h: u32, scale: f64, center_x: i32, c
     }
 }
 
+/// Aspect-ratio-locked resize frame anchored to the opposite corner or edge.
+pub fn resized_frame(drag: &ResizeDrag, cursor_x: i32, cursor_y: i32, glow: i32) -> (PinFrame, f64) {
+    let pic_left = drag.start_frame.x + glow;
+    let pic_top = drag.start_frame.y + glow;
+    let pic_right = drag.start_frame.x + drag.start_frame.width - glow;
+    let pic_bottom = drag.start_frame.y + drag.start_frame.height - glow;
+    let start_w = (pic_right - pic_left).max(1) as f64;
+    let start_h = (pic_bottom - pic_top).max(1) as f64;
+    let center_x = (pic_left + pic_right) as f64 * 0.5;
+    let center_y = (pic_top + pic_bottom) as f64 * 0.5;
+
+    let cw = drag.content_w.max(1) as f64;
+    let ch = drag.content_h.max(1) as f64;
+    let dx = (cursor_x - drag.start_cursor.0) as f64;
+    let dy = (cursor_y - drag.start_cursor.1) as f64;
+
+    let raw_scale = match drag.dir {
+        ResizeDir::E => (start_w + dx) / cw,
+        ResizeDir::W => (start_w - dx) / cw,
+        ResizeDir::S => (start_h + dy) / ch,
+        ResizeDir::N => (start_h - dy) / ch,
+        ResizeDir::NE | ResizeDir::NW | ResizeDir::SE | ResizeDir::SW => {
+            let sx = if matches!(drag.dir, ResizeDir::NE | ResizeDir::SE) { dx } else { -dx };
+            let sy = if matches!(drag.dir, ResizeDir::SE | ResizeDir::SW) { dy } else { -dy };
+            ((start_w + sx) * cw + (start_h + sy) * ch) / (cw * cw + ch * ch)
+        }
+    };
+
+    let min_side = cw.min(ch);
+    let min_scale = if min_side < 48.0 {
+        0.2
+    } else {
+        (48.0 / min_side).clamp(0.2, 1.0)
+    };
+    let scale = if raw_scale.is_finite() {
+        raw_scale.clamp(min_scale, 4.0)
+    } else {
+        1.0
+    };
+
+    let new_w = (cw * scale).round().max(1.0) as i32;
+    let new_h = (ch * scale).round().max(1.0) as i32;
+
+    let new_pic_left = match drag.dir {
+        ResizeDir::E | ResizeDir::NE | ResizeDir::SE => pic_left,
+        ResizeDir::W | ResizeDir::NW | ResizeDir::SW => pic_right - new_w,
+        ResizeDir::N | ResizeDir::S => (center_x - new_w as f64 * 0.5).round() as i32,
+    };
+    let new_pic_top = match drag.dir {
+        ResizeDir::S | ResizeDir::SE | ResizeDir::SW => pic_top,
+        ResizeDir::N | ResizeDir::NE | ResizeDir::NW => pic_bottom - new_h,
+        ResizeDir::E | ResizeDir::W => (center_y - new_h as f64 * 0.5).round() as i32,
+    };
+
+    (
+        PinFrame {
+            x: new_pic_left - glow,
+            y: new_pic_top - glow,
+            width: new_w + glow.saturating_mul(2),
+            height: new_h + glow.saturating_mul(2),
+        },
+        scale,
+    )
+}
+
+pub fn begin_resize(
+    state: &AppState,
+    label: &str,
+    dir: &str,
+    current_frame: PinFrame,
+    cursor: (i32, i32),
+) -> bool {
+    let Some(dir) = ResizeDir::parse(dir) else {
+        return false;
+    };
+    let mut book = book(state);
+    let Some(slot) = book.slots.get_mut(label) else {
+        return false;
+    };
+    let Some(cut) = slot.cut else {
+        return false;
+    };
+    slot.resize = Some(ResizeDrag {
+        dir,
+        start_frame: current_frame,
+        start_cursor: cursor,
+        content_w: cut.width.max(1),
+        content_h: cut.height.max(1),
+    });
+    true
+}
+
+pub fn step_resize(state: &AppState, label: &str, cursor: (i32, i32), glow: i32) -> Option<(PinFrame, f64)> {
+    let book = book(state);
+    let drag = book.slots.get(label)?.resize?;
+    Some(resized_frame(&drag, cursor.0, cursor.1, glow))
+}
+
+pub fn end_resize(state: &AppState, label: &str) {
+    if let Some(slot) = book(state).slots.get_mut(label) {
+        slot.resize = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -300,5 +620,132 @@ mod tests {
         assert_eq!((frame.width, frame.height), (244, 144));
         assert_eq!(frame.x + frame.width / 2, 200);
         assert_eq!(frame.y + frame.height / 2, 100);
+    }
+
+    #[test]
+    fn live_pin_lifecycle_updates_fps_pause_flags_and_status() {
+        use super::{
+            attach_live, is_live, live_info, live_topmost, set_live_flags, set_live_fps,
+            set_live_paused, set_live_status, update_live_frame, LiveControls, LivePinState,
+            LivePinStatus, LiveStatus,
+        };
+        let state = state();
+        let initial = Arc::new(RgbaImage::from_pixel(100, 60, Rgba([1, 2, 3, 255])));
+        assign(
+            &state,
+            "pin-live-1",
+            0,
+            Some(initial),
+            None,
+            PinCut { x: 10, y: 20, width: 100, height: 60 },
+        );
+        // Attach using a stopped stream via LivePinState directly, or test attach_live with a dummy stream.
+        let controls = Arc::new(LiveControls::new(15));
+        {
+            let mut book = state.pins.lock().unwrap();
+            book.slots.get_mut("pin-live-1").unwrap().live = Some(LivePinState {
+                kind: "window".into(),
+                title: "Demo".into(),
+                status: LivePinStatus::Live,
+                source_status: LiveStatus::Live,
+                topmost: true,
+                all_workspaces: true,
+                seq: 0,
+                stream: None,
+                controls,
+            });
+        }
+        assert!(is_live(&state, "live-1"));
+        assert!(live_topmost(&state, "pin-live-1"));
+        let info = live_info(&state, "live-1").unwrap();
+        assert_eq!((info.fps, info.paused, info.status.as_str()), (15, false, "live"));
+
+        let paused = set_live_paused(&state, "live-1", true).unwrap();
+        assert!(paused.paused);
+        assert_eq!(paused.status, "paused");
+
+        let fps_updated = set_live_fps(&state, "live-1", 28).unwrap();
+        assert_eq!(fps_updated.fps, 30);
+
+        let flagged = set_live_flags(&state, "live-1", Some(false), Some(false)).unwrap();
+        assert!(!flagged.topmost);
+        assert!(!flagged.all_workspaces);
+        assert!(!live_topmost(&state, "pin-live-1"));
+
+        let minimized = set_live_status(&state, "pin-live-1", LiveStatus::Minimized).unwrap();
+        assert_eq!(minimized.status, "minimized");
+
+        let next_frame = Arc::new(RgbaImage::from_pixel(200, 120, Rgba([4, 5, 6, 255])));
+        let (seq, w, h) = update_live_frame(&state, "pin-live-1", next_frame).unwrap();
+        assert_eq!((seq, w, h), (1, 200, 120));
+        assert_eq!(super::content_size(&state, "pin-live-1"), Some((200, 120)));
+
+        let closed = set_live_status(&state, "pin-live-1", LiveStatus::Closed).unwrap();
+        assert_eq!(closed.status, "closed");
+        let _ = attach_live;
+
+        forget(&state, "pin-live-1");
+        assert!(!is_live(&state, "live-1"));
+    }
+
+    #[test]
+    fn resized_frame_locks_aspect_and_anchors_opposite_side() {
+        use super::{resized_frame, PinFrame, ResizeDir, ResizeDrag};
+        let glow = 22;
+        let start = PinFrame {
+            x: 100 - glow,
+            y: 80 - glow,
+            width: 200 + glow * 2,
+            height: 100 + glow * 2,
+        };
+
+        // SE drag: top-left (100, 80) stays anchored, aspect 2:1 preserved.
+        let se_drag = ResizeDrag {
+            dir: ResizeDir::SE,
+            start_frame: start,
+            start_cursor: (300, 180),
+            content_w: 200,
+            content_h: 100,
+        };
+        let (se_frame, se_scale) = resized_frame(&se_drag, 400, 230, glow);
+        assert!((se_scale - 1.5).abs() < 1e-6);
+        assert_eq!(se_frame.x + glow, 100);
+        assert_eq!(se_frame.y + glow, 80);
+        assert_eq!(se_frame.width - glow * 2, 300);
+        assert_eq!(se_frame.height - glow * 2, 150);
+
+        // NW drag: bottom-right (300, 180) stays anchored.
+        let nw_drag = ResizeDrag {
+            dir: ResizeDir::NW,
+            start_frame: start,
+            start_cursor: (100, 80),
+            content_w: 200,
+            content_h: 100,
+        };
+        let (nw_frame, nw_scale) = resized_frame(&nw_drag, 0, 30, glow);
+        assert!((nw_scale - 1.5).abs() < 1e-6);
+        assert_eq!(nw_frame.x + nw_frame.width - glow, 300);
+        assert_eq!(nw_frame.y + nw_frame.height - glow, 180);
+        assert_eq!(nw_frame.width - glow * 2, 300);
+        assert_eq!(nw_frame.height - glow * 2, 150);
+
+        // E drag: left edge stays at 100, vertical center stays at 130.
+        let e_drag = ResizeDrag {
+            dir: ResizeDir::E,
+            start_frame: start,
+            start_cursor: (300, 130),
+            content_w: 200,
+            content_h: 100,
+        };
+        let (e_frame, e_scale) = resized_frame(&e_drag, 500, 130, glow);
+        assert!((e_scale - 2.0).abs() < 1e-6);
+        assert_eq!(e_frame.x + glow, 100);
+        assert_eq!(e_frame.width - glow * 2, 400);
+        assert_eq!(e_frame.height - glow * 2, 200);
+        assert_eq!((e_frame.y + glow) + (e_frame.height - glow * 2) / 2, 130);
+
+        // Clamps minimum scale so window doesn't collapse.
+        let (_, tiny_scale) = resized_frame(&se_drag, 0, 0, glow);
+        assert!((tiny_scale - 0.48).abs() < 1e-6);
     }
 }

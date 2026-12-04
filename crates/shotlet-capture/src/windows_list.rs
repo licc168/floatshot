@@ -33,7 +33,9 @@ fn list_windows_xcap(origin_x: i32, origin_y: i32) -> Vec<WindowInfo> {
         if width < 40 || height < 40 {
             continue;
         }
+        let id = window.id().unwrap_or(0) as u64;
         items.push(WindowInfo {
+            id,
             title,
             x: x - origin_x,
             y: y - origin_y,
@@ -51,8 +53,9 @@ fn list_windows_win(origin_x: i32, origin_y: i32, desktop_w: i32, desktop_h: i32
     use windows::core::BOOL;
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+        WS_EX_LAYERED, WS_EX_TRANSPARENT,
     };
 
     struct Collect {
@@ -78,6 +81,21 @@ fn list_windows_win(origin_x: i32, origin_y: i32, desktop_w: i32, desktop_h: i32
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == collect.pid {
             return true.into();
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if (ex_style & WS_EX_LAYERED.0 as i32) != 0 && (ex_style & WS_EX_TRANSPARENT.0 as i32) != 0 {
+            return true.into();
+        }
+        let mut class_buf = [0u16; 64];
+        let class_len = GetClassNameW(hwnd, &mut class_buf);
+        if class_len > 0 {
+            let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+            if matches!(
+                class_name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return true.into();
+            }
         }
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(
@@ -122,8 +140,9 @@ fn list_windows_win(origin_x: i32, origin_y: i32, desktop_w: i32, desktop_h: i32
         if x > collect.desktop_w || y > collect.desktop_h || x + width < 0 || y + height < 0 {
             return true.into();
         }
+        let id = hwnd.0 as usize as u64;
         let z = collect.items.len() as u32;
-        collect.items.push(WindowInfo { title, x, y, width, height, z });
+        collect.items.push(WindowInfo { id, title, x, y, width, height, z });
         true.into()
         }
     }

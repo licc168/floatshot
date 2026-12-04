@@ -26,6 +26,8 @@ const OVERLAY: &str = "overlay";
 static OVERLAY_OPEN: AtomicBool = AtomicBool::new(false);
 /// The user closed the home window. A capture must not show it again.
 static HOME_DISMISSED: AtomicBool = AtomicBool::new(false);
+static HOME_REVEALED: AtomicBool = AtomicBool::new(false);
+static WARMUP_STARTED: AtomicBool = AtomicBool::new(false);
 /// The app that was in front before the overlay took focus.
 #[cfg(windows)]
 static PRIOR_FOREGROUND: Mutex<isize> = Mutex::new(0);
@@ -261,6 +263,7 @@ pub fn open_settings(app: &AppHandle) {
 
 pub fn open_home(app: &AppHandle) {
     HOME_DISMISSED.store(false, Ordering::Relaxed);
+    HOME_REVEALED.store(true, Ordering::SeqCst);
     let app = app.clone();
     let _ = on_main(&app, move |app| {
         if let Some(window) = app.get_webview_window("main") {
@@ -268,6 +271,47 @@ pub fn open_home(app: &AppHandle) {
             let _ = window.unminimize();
             let _ = window.set_focus();
         }
+    });
+}
+
+fn start_background_warmup(app: &AppHandle) {
+    if WARMUP_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(180));
+        let _ = on_main(&app, |app| {
+            if let Err(error) = prepare_overlay(app) {
+                eprintln!("overlay: {error}");
+            }
+            replenish_pin(app);
+        });
+        capture::sweep_temp_files(&pin_session::live_files(app.state::<AppState>().inner()));
+    });
+}
+
+pub fn reveal_home(app: &AppHandle) {
+    if !HOME_REVEALED.swap(true, Ordering::SeqCst) && !HOME_DISMISSED.load(Ordering::Relaxed) {
+        let app_for_show = app.clone();
+        let _ = on_main(&app_for_show, |app| {
+            if HOME_DISMISSED.load(Ordering::Relaxed) {
+                return;
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        });
+    }
+    start_background_warmup(app);
+}
+
+pub fn schedule_startup_reveal(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        reveal_home(&app);
     });
 }
 
@@ -353,6 +397,7 @@ fn prepare_overlay_slot(app: &AppHandle, slot: usize) -> Result<(), String> {
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
+        .transparent(true)
         .visible(false)
         .focused(false)
         .shadow(false)
@@ -360,6 +405,10 @@ fn prepare_overlay_slot(app: &AppHandle, slot: usize) -> Result<(), String> {
         .accept_first_mouse(true)
         .disable_drag_drop_handler()
         .inner_size(800.0, 600.0)
+        .background_color(tauri::utils::config::Color(0, 0, 0, 0))
+        .initialization_script(
+            "document.documentElement.dataset.view='overlay';document.documentElement.style.background='transparent';var clearOverlay=function(){if(!document.body)return;document.body.style.margin='0';document.body.style.background='transparent';var root=document.getElementById('root');if(root)root.style.background='transparent';};clearOverlay();document.addEventListener('DOMContentLoaded',clearOverlay);",
+        )
         .build()
         .map_err(err)?;
     Ok(())
@@ -1172,8 +1221,9 @@ fn pin_frame(x: i32, y: i32, width: u32, height: u32) -> PinFrame {
 }
 
 fn place_pin_window(app: &AppHandle, window: &WebviewWindow, label: &str, frame: PinFrame) {
+    let topmost = pin_session::live_topmost(app.state::<AppState>().inner(), label);
     #[cfg(windows)]
-    place_pin_win32(window, frame);
+    place_pin_win32(window, frame, topmost);
     #[cfg(not(windows))]
     {
         let size = PhysicalSize::new(frame.width.max(1) as u32, frame.height.max(1) as u32);
@@ -1184,28 +1234,70 @@ fn place_pin_window(app: &AppHandle, window: &WebviewWindow, label: &str, frame:
         let _ = window.set_position(origin);
         let _ = window.set_size(size);
     }
-    let _ = window.set_always_on_top(true);
+    let _ = window.set_always_on_top(topmost);
     pin_session::note_frame(app.state::<AppState>().inner(), label, frame);
 }
 
 #[cfg(windows)]
-fn place_pin_win32(window: &WebviewWindow, frame: PinFrame) {
+fn place_pin_win32(window: &WebviewWindow, frame: PinFrame, topmost: bool) {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+    };
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
+    let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(insert_after), frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE);
         let mut rect = RECT::default();
         if GetWindowRect(hwnd, &mut rect).is_ok() {
             let got_w = rect.right - rect.left;
             let got_h = rect.bottom - rect.top;
             if got_w != frame.width || got_h != frame.height {
-                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE);
+                let _ = SetWindowPos(hwnd, Some(insert_after), frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE);
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn exclude_from_capture(window: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    }
+}
+
+#[cfg(not(windows))]
+fn exclude_from_capture(_window: &WebviewWindow) {}
+
+pub fn set_pin_topmost(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        if let Ok(hwnd) = window.hwnd() {
+            let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(insert_after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    window.set_always_on_top(topmost).map_err(err)
+}
+
+pub fn set_pin_all_workspaces(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
+    window.set_visible_on_all_workspaces(enabled).map_err(err)
 }
 
 pub fn zoom_pin(window: &WebviewWindow, scale: f64) {
@@ -1223,6 +1315,37 @@ pub fn zoom_pin(window: &WebviewWindow, scale: f64) {
     let center_y = pos.y.saturating_add(size.height as i32 / 2);
     let frame = pin_session::zoomed_frame(content_w, content_h, scale, center_x, center_y, PIN_GLOW);
     place_pin_window(window.app_handle(), window, &label, frame);
+}
+
+pub fn begin_pin_resize(window: &WebviewWindow, dir: &str) -> Result<bool, String> {
+    let pos = window.outer_position().map_err(err)?;
+    let size = window.outer_size().map_err(err)?;
+    let cursor = capture::cursor_point().ok_or_else(|| "无法读取鼠标位置".to_string())?;
+    let frame = PinFrame {
+        x: pos.x,
+        y: pos.y,
+        width: size.width as i32,
+        height: size.height as i32,
+    };
+    Ok(pin_session::begin_resize(
+        window.state::<AppState>().inner(),
+        window.label(),
+        dir,
+        frame,
+        cursor,
+    ))
+}
+
+pub fn step_pin_resize(window: &WebviewWindow) -> Option<f64> {
+    let cursor = capture::cursor_point()?;
+    let label = window.label().to_string();
+    let (frame, scale) = pin_session::step_resize(window.state::<AppState>().inner(), &label, cursor, PIN_GLOW)?;
+    place_pin_window(window.app_handle(), window, &label, frame);
+    Some(scale)
+}
+
+pub fn end_pin_resize(window: &WebviewWindow) {
+    pin_session::end_resize(window.state::<AppState>().inner(), window.label());
 }
 
 fn remember_pin(
@@ -1411,6 +1534,136 @@ fn open_picture(
     Ok(wait)
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveFrameNotice {
+    id: String,
+    seq: u64,
+    width: u32,
+    height: u32,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn open_live_pin(
+    app: &AppHandle,
+    initial_image: pin_session::PinImage,
+    target: pin_session::LiveTarget,
+    title: String,
+    x: i32,
+    y: i32,
+    window_w: u32,
+    window_h: u32,
+    fps: u32,
+) -> Result<PinWait, String> {
+    let window_w = window_w.max(1);
+    let window_h = window_h.max(1);
+    let pixels_w = initial_image.width().max(1);
+    let pixels_h = initial_image.height().max(1);
+    let id = new_id();
+    let label = format!("pin-{id}");
+    let kind = match &target {
+        pin_session::LiveTarget::Window { .. } => "window".to_string(),
+        pin_session::LiveTarget::Region { .. } => "region".to_string(),
+    };
+
+    remember_pin(app, &label, Some(initial_image), None, x, y, window_w, window_h)?;
+
+    let stream_app = app.clone();
+    let stream_label = label.clone();
+    let stream_id = id.clone();
+    let posting = std::sync::Arc::new(AtomicBool::new(false));
+    let stream = match pin_session::start_live(
+        target,
+        fps,
+        std::sync::Arc::new(move |event| {
+            let state = stream_app.state::<AppState>();
+            match event {
+                pin_session::LiveEvent::Frame(image) => {
+                    let Some((seq, width, height)) =
+                        pin_session::update_live_frame(state.inner(), &stream_label, image.clone())
+                    else {
+                        return;
+                    };
+                    let Some(window) = stream_app.get_webview_window(&stream_label) else {
+                        return;
+                    };
+                    if !crate::preview_buffer::post_live(&window, &stream_id, &image, seq, posting.clone()) {
+                        let _ = stream_app.emit_to(
+                            &stream_label,
+                            "pin-live-frame",
+                            LiveFrameNotice {
+                                id: stream_id.clone(),
+                                seq,
+                                width,
+                                height,
+                            },
+                        );
+                    }
+                }
+                pin_session::LiveEvent::Status(status) => {
+                    if let Some(info) = pin_session::set_live_status(state.inner(), &stream_label, status) {
+                        let _ = stream_app.emit_to(&stream_label, "pin-live-state", &info);
+                    }
+                }
+            }
+        }),
+    ) {
+        Ok(stream) => stream,
+        Err(error) => {
+            pin_session::forget(app.state::<AppState>().inner(), &label);
+            return Err(error);
+        }
+    };
+
+    pin_session::attach_live(
+        app.state::<AppState>().inner(),
+        &label,
+        kind,
+        title,
+        stream,
+        true,
+        true,
+    );
+
+    let wait = arm_pin_wait(app, &label, &id);
+    let frame = pin_frame(x, y, window_w, window_h);
+    let query = format!("view=pin&id={id}&w={pixels_w}&h={pixels_h}&live=1");
+    crate::util::trace("pin: live window begin");
+    on_main(app, move |app| {
+        let window = WebviewWindowBuilder::new(app, &label, view_url(&query))
+            .title("Shotlet Live Pin")
+            .decorations(false)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .resizable(true)
+            .transparent(true)
+            .shadow(false)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .inner_size(frame.width.max(1) as f64, frame.height.max(1) as f64)
+            .min_inner_size(1.0, 1.0)
+            .background_color(tauri::utils::config::Color(0, 0, 0, 0))
+            .initialization_script(
+                "document.documentElement.dataset.view='pin';document.documentElement.style.background='transparent';var clearPin=function(){if(!document.body)return;document.body.style.margin='0';document.body.style.background='transparent';var root=document.getElementById('root');if(root)root.style.background='transparent';};clearPin();document.addEventListener('DOMContentLoaded',clearPin);",
+            )
+            .build();
+        let window = match window {
+            Ok(window) => window,
+            Err(error) => {
+                pin_session::forget(app.state::<AppState>().inner(), &label);
+                abandon_pin(&label, error.to_string());
+                return;
+            }
+        };
+        exclude_from_capture(&window);
+        place_pin_window(app, &window, &label, frame);
+        cloak_pin(&window);
+        crate::util::trace("pin: live window cloaked");
+    })?;
+    Ok(wait)
+}
+
 fn hand_pin(
     app: &AppHandle,
     label: String,
@@ -1573,12 +1826,13 @@ fn reveal_pin(app: &AppHandle, label: &str) {
         signal_pin(label, Err(error.to_string()));
         return;
     }
-    if let Err(error) = window.set_always_on_top(true) {
+    let topmost = pin_session::live_topmost(app.state::<AppState>().inner(), label);
+    if let Err(error) = window.set_always_on_top(topmost) {
         eprintln!("pin: always-on-top failed: {error}");
     }
     // The sticker is on screen before the frozen capture goes away.
     dismiss_overlay(app);
-    let _ = window.set_always_on_top(true);
+    let _ = window.set_always_on_top(topmost);
     let _ = window.set_focus();
     signal_pin(label, Ok(()));
     crate::util::trace("pin: revealed");

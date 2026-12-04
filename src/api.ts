@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { defaultSettings, type CommitBody, type EditorPayload, type FrozenCapture, type HistoryItem, type Settings } from "./types";
+import { defaultSettings, type CommitBody, type EditorPayload, type FrozenCapture, type HistoryItem, type LivePinInfo, type Settings } from "./types";
 
 /** A decoded screenshot. An image element or a canvas that already holds the captured pixels. */
 export type ShotImage = CanvasImageSource & {
@@ -468,6 +468,57 @@ export async function pinCaptureRegion(
   await call("pin_capture_region", { x, y, width, height, screenX, screenY, localX, localY, bitmapW, bitmapH, pointW, pointH });
 }
 
+export async function pinLiveRegion(params: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  screenX: number;
+  screenY: number;
+  localX: number;
+  localY: number;
+  bitmapW: number;
+  bitmapH: number;
+  pointW: number;
+  pointH: number;
+  windowId?: number;
+  windowTitle?: string;
+  windowCropX?: number;
+  windowCropY?: number;
+  windowCropW?: number;
+  windowCropH?: number;
+  fps?: number;
+}): Promise<void> {
+  tracePage("pin: live click");
+  if (!isTauri()) return;
+  await call("pin_live_region", params);
+}
+
+export async function pinLiveInfo(id: string): Promise<LivePinInfo | null> {
+  if (!isTauri() || !id) return null;
+  return call<LivePinInfo | null>("pin_live_info", { id });
+}
+
+export async function pinLiveSetPaused(paused: boolean): Promise<LivePinInfo | null> {
+  if (!isTauri()) return null;
+  return call<LivePinInfo | null>("pin_live_set_paused", { paused });
+}
+
+export async function pinLiveSetFps(fps: number): Promise<LivePinInfo | null> {
+  if (!isTauri()) return null;
+  return call<LivePinInfo | null>("pin_live_set_fps", { fps });
+}
+
+export async function pinLiveSetTopmost(topmost: boolean): Promise<LivePinInfo | null> {
+  if (!isTauri()) return null;
+  return call<LivePinInfo | null>("pin_live_set_topmost", { topmost });
+}
+
+export async function pinLiveSetAllWorkspaces(enabled: boolean): Promise<LivePinInfo | null> {
+  if (!isTauri()) return null;
+  return call<LivePinInfo | null>("pin_live_set_all_workspaces", { enabled });
+}
+
 export type PinPlace = {
   x: number;
   y: number;
@@ -581,6 +632,23 @@ export async function pinZoom(scale: number): Promise<void> {
   await call("pin_zoom", { scale });
 }
 
+export type PinResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export async function pinResizeBegin(dir: PinResizeDir): Promise<boolean> {
+  if (!isTauri()) return false;
+  return call<boolean>("pin_resize_begin", { dir });
+}
+
+export async function pinResizeStep(): Promise<number | null> {
+  if (!isTauri()) return null;
+  return call<number | null>("pin_resize_step");
+}
+
+export async function pinResizeEnd(): Promise<void> {
+  if (!isTauri()) return;
+  await call("pin_resize_end");
+}
+
 /** Tell the shell the sticker pixels are on the page, so it can reveal the window. */
 export async function pinReady(): Promise<void> {
   if (!isTauri()) return;
@@ -684,6 +752,11 @@ export async function openSettings(): Promise<void> {
     return;
   }
   await call("open_settings");
+}
+
+export async function homeReady(): Promise<void> {
+  if (!isTauri()) return;
+  await call("home_ready");
 }
 
 export async function openEditorRecord(id: string): Promise<void> {
@@ -861,7 +934,8 @@ function imagePixels(raw: Uint8Array): Uint8ClampedArray<ArrayBuffer> {
   return copy;
 }
 
-type PreviewFrame = { slot: number; generation: number; path: string; width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> };
+type PreviewFrame = { kind?: string; id?: string; seq?: number; slot: number; generation: number; path: string; width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> };
+export type LiveBufferFrame = { id: string; seq: number; width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> };
 
 type SharedBufferEvent = Event & {
   additionalData?: PreviewFrame | string;
@@ -878,6 +952,7 @@ type PreviewHost = Window & { __shotletPreview?: (event: SharedBufferEvent) => v
 
 const previewInbox: PreviewFrame[] = [];
 const previewWaiters = new Set<(frame: PreviewFrame) => void>();
+const liveFrameListeners = new Map<string, Set<(frame: LiveBufferFrame) => void>>();
 let previewListening = false;
 
 function chromeWebview(): ChromeWebview | null {
@@ -912,6 +987,20 @@ function installPreviewFrames(webview: ChromeWebview) {
       webview.releaseBuffer(shared);
       if (!meta || !(meta.width > 0) || !(meta.height > 0)) return;
       if (pixels.byteLength !== meta.width * meta.height * 4) return;
+      if (meta.kind === "live" && meta.id) {
+        const listeners = liveFrameListeners.get(meta.id);
+        if (listeners && listeners.size > 0) {
+          const liveFrame: LiveBufferFrame = {
+            id: meta.id,
+            seq: meta.seq ?? 0,
+            width: meta.width,
+            height: meta.height,
+            pixels,
+          };
+          for (const handler of listeners) handler(liveFrame);
+        }
+        return;
+      }
       rememberFrame({ slot: meta.slot, generation: meta.generation, path: meta.path, width: meta.width, height: meta.height, pixels });
     } catch {
       try {
@@ -924,6 +1013,23 @@ function installPreviewFrames(webview: ChromeWebview) {
   host.__shotletPreview = listener;
   previewListening = true;
   webview.addEventListener("sharedbufferreceived", listener);
+}
+
+export function onLiveBufferFrame(id: string, handler: (frame: LiveBufferFrame) => void): () => void {
+  const webview = chromeWebview();
+  if (webview) installPreviewFrames(webview);
+  let set = liveFrameListeners.get(id);
+  if (!set) {
+    set = new Set();
+    liveFrameListeners.set(id, set);
+  }
+  set.add(handler);
+  return () => {
+    const current = liveFrameListeners.get(id);
+    if (!current) return;
+    current.delete(handler);
+    if (current.size === 0) liveFrameListeners.delete(id);
+  };
 }
 
 function shotFromPixels(pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, stage: string): ShotImage | null {

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { getSettings, onEvent, saveSettings } from "./api";
 import { defaultSettings, type Settings } from "./types";
 
@@ -14,6 +14,18 @@ const copy = {
   copy: ["复制", "Copy"],
   save: ["保存", "Save"],
   pin: ["贴图", "Pin"],
+  livePin: ["实时浮窗", "Live Pin"],
+  liveTag: ["实时", "LIVE"],
+  livePaused: ["已暂停", "PAUSED"],
+  livePause: ["暂停画面", "Pause"],
+  liveResume: ["恢复画面", "Resume"],
+  liveMinimized: ["源窗口已最小化（保留最后一帧）", "Source minimized (last frame)"],
+  liveClosed: ["源窗口已关闭（保留最后一帧）", "Source closed (last frame)"],
+  liveTopmost: ["置顶", "Pin on top"],
+  liveAllSpaces: ["跨桌面", "All spaces"],
+  liveOpacity: ["不透明度", "Opacity"],
+  liveFps: ["帧率", "FPS"],
+  liveScreen: ["屏幕区域", "Screen"],
   ocr: ["识别文字", "OCR"],
   ocrLocal: ["本地", "Local"],
   ocrAi: ["AI", "AI"],
@@ -181,25 +193,67 @@ type I18nValue = {
 
 const I18n = createContext<I18nValue | null>(null);
 
+const SETTINGS_CACHE_KEY = "shotlet.settings.cache";
+
 function systemLang(): Lang {
-  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+  return typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 function systemTheme(): "light" | "dark" {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function resolveLang(pref: string): Lang {
+  return pref === "zh" || pref === "en" ? pref : systemLang();
+}
+
+function resolveTheme(pref: string): "light" | "dark" {
+  return pref === "light" || pref === "dark" ? pref : systemTheme();
+}
+
+function readCachedSettings(): Settings {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(SETTINGS_CACHE_KEY) : null;
+    if (!raw) return defaultSettings;
+    const parsed = JSON.parse(raw) as Partial<Settings> | null;
+    if (!parsed || typeof parsed !== "object") return defaultSettings;
+    return { ...defaultSettings, ...parsed };
+  } catch {
+    return defaultSettings;
+  }
+}
+
+function writeCachedSettings(next: Settings): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage quota or sandbox errors.
+  }
+}
+
+if (typeof document !== "undefined") {
+  const initial = readCachedSettings();
+  document.documentElement.dataset.theme = resolveTheme(initial.theme);
+  document.documentElement.lang = resolveLang(initial.language) === "zh" ? "zh-CN" : "en";
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [settings, setSettings] = useState<Settings>(readCachedSettings);
   const [themeTick, setThemeTick] = useState(0);
 
   useEffect(() => {
     let cancel = false;
     let stop: (() => void) | undefined;
+    const apply = (next: Settings) => {
+      writeCachedSettings(next);
+      if (!cancel) setSettings(next);
+    };
     getSettings()
-      .then((next) => { if (!cancel) setSettings(next); })
+      .then(apply)
       .catch(() => { if (!cancel) setSettings(defaultSettings); });
-    onEvent<Settings>("settings-changed", (next) => { if (!cancel) setSettings(next); })
+    onEvent<Settings>("settings-changed", apply)
       .then((unlisten) => { if (cancel) unlisten(); else stop = unlisten; })
       .catch(() => undefined);
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -212,10 +266,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const lang: Lang = settings.language === "zh" || settings.language === "en" ? settings.language : systemLang();
-  const theme = settings.theme === "light" || settings.theme === "dark" ? settings.theme : systemTheme();
+  const lang = resolveLang(settings.language);
+  const theme = resolveTheme(settings.theme);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   }, [theme, lang, themeTick]);
@@ -227,9 +281,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     t: (key) => copy[key][lang === "zh" ? 0 : 1],
     update: async (next) => {
       await saveSettings(next);
+      writeCachedSettings(next);
       setSettings(next);
     },
-    refresh: async () => setSettings(await getSettings()),
+    refresh: async () => {
+      const next = await getSettings();
+      writeCachedSettings(next);
+      setSettings(next);
+    },
   }), [settings, lang, theme]);
 
   return <I18n.Provider value={value}>{children}</I18n.Provider>;

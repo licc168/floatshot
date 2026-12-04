@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shotlet</title>
+    <style>
+      html, body, #root { height: 100%; margin: 0; }
+      html { background: #f4f5f8; color: #111318; }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme="light"]) { background: #111317; color: #eef0f4; }
+      }
+      html[data-theme="dark"] { background: #111317; color: #eef0f4; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

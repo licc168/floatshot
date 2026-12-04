@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { closeAllPins, copyPin, editPin, fetchPixels, isTauri, loadImage, onEvent, paintPixels, pickSavePath, pinPath, pinReady, pinStandby, pinZoom, quickSavePng, savePin, tracePage } from "../api";
+import { closeAllPins, copyPin, editPin, fetchPixels, isTauri, loadImage, onEvent, onLiveBufferFrame, paintPixels, pickSavePath, pinLiveInfo, pinLiveSetAllWorkspaces, pinLiveSetFps, pinLiveSetPaused, pinLiveSetTopmost, pinPath, pinReady, pinResizeBegin, pinResizeEnd, pinResizeStep, pinStandby, pinZoom, quickSavePng, savePin, tracePage, type PinResizeDir } from "../api";
 import { useI18n } from "../i18n";
 import { formatFilename } from "../lib/filename";
 import {
@@ -13,8 +13,12 @@ import {
   pinGlowCssPx,
   type ClickStamp,
 } from "../lib/pin";
+import type { LivePinInfo } from "../types";
 
 type PinAssign = { id: string; width: number; height: number };
+type LiveFrameNotice = { id: string; seq: number; width: number; height: number };
+const LIVE_FPS_OPTIONS = [1, 5, 15, 30, 60] as const;
+const RESIZE_DIRS: PinResizeDir[] = ["n", "s", "e", "w", "nw", "ne", "sw", "se"];
 
 export function Pin() {
   const { t, settings } = useI18n();
@@ -24,18 +28,25 @@ export function Pin() {
   settingsRef.current = settings;
   const [failed, setFailed] = useState("");
   const [painted, setPainted] = useState(false);
+  const [liveMode] = useState(() => new URLSearchParams(location.search).get("live") === "1");
+  const [liveInfo, setLiveInfo] = useState<LivePinInfo | null>(null);
   const [opacity, setOpacity] = useState(1);
   const [menu, setMenu] = useState(false);
   const [glow, setGlow] = useState(() => pinGlowCssPx(window.devicePixelRatio));
   const pinRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const idRef = useRef("");
+  const liveInfoRef = useRef<LivePinInfo | null>(null);
+  liveInfoRef.current = liveInfo;
   const sizeRef = useRef({ w: 0, h: 0 });
   const lastClickRef = useRef<ClickStamp | null>(null);
   const revealedRef = useRef(false);
   const scaleRef = useRef(1);
   const zoomRaf = useRef(0);
   const zoomUp = useRef(true);
+  const resizingRef = useRef(false);
+  const resizeRafRef = useRef(0);
 
   useEffect(() => {
     const onResize = () => setGlow(pinGlowCssPx(window.devicePixelRatio));
@@ -77,6 +88,7 @@ export function Pin() {
           setFailed(tRef.current("empty"));
           return;
         }
+        ctxRef.current = canvas.getContext("2d", { alpha: true });
         sizeRef.current = { w: width, h: height };
         tracePage("pin: pixels painted");
         setPainted(true);
@@ -106,6 +118,68 @@ export function Pin() {
       stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (!liveMode || !isTauri()) return;
+    const id = new URLSearchParams(location.search).get("id") ?? "";
+    if (!id) return;
+    let cancel = false;
+    let pulling = false;
+
+    const drawLive = (pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number) => {
+      const canvas = canvasRef.current;
+      if (cancel || !canvas || width <= 0 || height <= 0) return;
+      if (canvas.width !== width || canvas.height !== height || !ctxRef.current) {
+        canvas.width = width;
+        canvas.height = height;
+        ctxRef.current = canvas.getContext("2d", { alpha: true });
+      }
+      if (!ctxRef.current) return;
+      ctxRef.current.putImageData(new ImageData(pixels, width, height), 0, 0);
+      sizeRef.current = { w: width, h: height };
+    };
+
+    void pinLiveInfo(id).then((info) => {
+      if (!cancel && info) setLiveInfo(info);
+    }).catch(() => undefined);
+
+    const stopBuffer = onLiveBufferFrame(id, (frame) => {
+      if (cancel) return;
+      drawLive(frame.pixels, frame.width, frame.height);
+    });
+
+    let stopFrame: () => void = () => undefined;
+    let stopState: () => void = () => undefined;
+    onEvent<LiveFrameNotice>("pin-live-frame", (notice) => {
+      if (cancel || !notice || notice.id !== id || pulling) return;
+      pulling = true;
+      void fetchPixels("pin_pixels", { id }, notice.width, notice.height, "live")
+        .then((pixels) => {
+          if (!cancel && pixels) drawLive(pixels, notice.width, notice.height);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          pulling = false;
+        });
+    }).then((unlisten) => {
+      if (cancel) unlisten();
+      else stopFrame = unlisten;
+    }).catch(() => undefined);
+
+    onEvent<LivePinInfo>("pin-live-state", (info) => {
+      if (!cancel && info && info.id === id) setLiveInfo(info);
+    }).then((unlisten) => {
+      if (cancel) unlisten();
+      else stopState = unlisten;
+    }).catch(() => undefined);
+
+    return () => {
+      cancel = true;
+      stopBuffer();
+      stopFrame();
+      stopState();
+    };
+  }, [liveMode]);
 
   useEffect(() => {
     const node = pinRef.current;
@@ -158,6 +232,14 @@ export function Pin() {
   useEffect(() => {
     if (!painted) return;
     function onKey(event: KeyboardEvent) {
+      if (liveMode && event.code === "Space" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const nextPaused = !(liveInfoRef.current?.paused ?? false);
+        void pinLiveSetPaused(nextPaused).then((info) => {
+          if (info) setLiveInfo(info);
+        });
+        return;
+      }
       if (event.key === "Escape" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w")) {
         event.preventDefault();
         void closePin();
@@ -195,7 +277,7 @@ export function Pin() {
 
   function onPointerDown(event: React.PointerEvent) {
     if (!painted) return;
-    const onMenu = (event.target as HTMLElement).closest("button, .pin-menu");
+    const onMenu = (event.target as HTMLElement).closest("button, select, input, .pin-menu, .pin-live-bar, .pin-resize");
     if (menu && !onMenu) setMenu(false);
     if (event.button !== 0) return;
     if (onMenu) return;
@@ -214,23 +296,168 @@ export function Pin() {
     void getCurrentWindow().startDragging();
   }
 
+  function startResize(dir: PinResizeDir, event: React.PointerEvent<HTMLDivElement>) {
+    if (!painted || !isTauri() || event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (menu) setMenu(false);
+    resizingRef.current = true;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable.
+    }
+    void pinResizeBegin(dir);
+  }
+
+  function moveResize() {
+    if (!resizingRef.current || resizeRafRef.current) return;
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = 0;
+      if (!resizingRef.current) return;
+      void pinResizeStep().then((scale) => {
+        if (typeof scale === "number" && scale > 0) scaleRef.current = scale;
+      });
+    });
+  }
+
+  function stopResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (!resizingRef.current) return;
+    resizingRef.current = false;
+    if (resizeRafRef.current) {
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = 0;
+    }
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore release errors.
+    }
+    void pinResizeEnd();
+  }
+
+  const liveStatus = liveInfo?.status ?? "live";
+  const liveAlert = liveMode && (liveStatus === "paused" || liveStatus === "minimized" || liveStatus === "closed");
+  const liveSourceTag = liveInfo
+    ? liveInfo.kind === "window"
+      ? (liveInfo.title ? ` · ${liveInfo.title}` : "")
+      : ` · ${t("liveScreen")}`
+    : "";
+  const liveStatusLabel = liveStatus === "minimized"
+    ? t("liveMinimized")
+    : liveStatus === "closed"
+      ? t("liveClosed")
+      : liveStatus === "paused"
+        ? `${t("livePaused")}${liveSourceTag}`
+        : `${t("liveTag")}${liveSourceTag}`;
+
   return (
     <div
       ref={pinRef}
-      className={failed ? "pin empty failed" : "pin"}
-      style={{ opacity, "--pin-glow": `${glow}px` } as CSSProperties}
+      className={failed ? "pin empty failed" : liveMode ? "pin live" : "pin"}
+      data-alert={liveAlert ? "1" : undefined}
+      style={{ opacity: liveMode ? 1 : opacity, "--pin-glow": `${glow}px` } as CSSProperties}
       onPointerDown={onPointerDown}
-      onDoubleClick={() => { if (painted) void closePin(); }}
+      onDoubleClick={(event) => {
+        if (!painted) return;
+        if ((event.target as HTMLElement).closest(".pin-resize, .pin-live-bar, .pin-menu, button, select, input")) return;
+        void closePin();
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         if (!painted) return;
-        const onMenu = (event.target as HTMLElement).closest("button, .pin-menu");
+        const onMenu = (event.target as HTMLElement).closest("button, select, input, .pin-menu, .pin-live-bar, .pin-resize");
         if (onMenu) return;
         setMenu((value) => !value);
       }}
     >
       {failed ? failed : <div className="pin-glow" aria-hidden="true" />}
-      <canvas ref={canvasRef} />
+      <canvas ref={canvasRef} style={liveMode ? { opacity } : undefined} />
+      {painted && !failed && RESIZE_DIRS.map((dir) => (
+        <div
+          key={dir}
+          className={`pin-resize ${dir}`}
+          onPointerDown={(event) => startResize(dir, event)}
+          onPointerMove={moveResize}
+          onPointerUp={stopResize}
+          onPointerCancel={stopResize}
+          onLostPointerCapture={stopResize}
+        />
+      ))}
+      {liveMode && painted && (
+        <div className="pin-live-bar">
+          <span className={`pin-live-badge status-${liveStatus}`} title={liveInfo?.title || undefined}>
+            <i className="pin-live-dot" />
+            {liveStatusLabel}
+          </span>
+          <div className="pin-live-actions">
+            <button
+              type="button"
+              className={liveInfo?.paused ? "on" : undefined}
+              title={liveInfo?.paused ? t("liveResume") : t("livePause")}
+              onClick={() => {
+                void pinLiveSetPaused(!(liveInfo?.paused ?? false)).then((info) => {
+                  if (info) setLiveInfo(info);
+                });
+              }}
+            >
+              {liveInfo?.paused ? "▶" : "❚❚"}
+            </button>
+            <select
+              title={t("liveFps")}
+              value={liveInfo?.fps ?? 15}
+              onChange={(event) => {
+                const fps = Number(event.target.value);
+                void pinLiveSetFps(fps).then((info) => {
+                  if (info) setLiveInfo(info);
+                });
+              }}
+            >
+              {LIVE_FPS_OPTIONS.map((fps) => (
+                <option key={fps} value={fps}>{fps} fps</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={liveInfo?.topmost ?? true ? "on" : undefined}
+              title={t("liveTopmost")}
+              onClick={() => {
+                void pinLiveSetTopmost(!(liveInfo?.topmost ?? true)).then((info) => {
+                  if (info) setLiveInfo(info);
+                });
+              }}
+            >
+              {t("liveTopmost")}
+            </button>
+            <button
+              type="button"
+              className={liveInfo?.allWorkspaces ?? true ? "on" : undefined}
+              title={t("liveAllSpaces")}
+              onClick={() => {
+                void pinLiveSetAllWorkspaces(!(liveInfo?.allWorkspaces ?? true)).then((info) => {
+                  if (info) setLiveInfo(info);
+                });
+              }}
+            >
+              {t("liveAllSpaces")}
+            </button>
+            <label className="pin-live-opacity" title={t("liveOpacity")}>
+              <span>{Math.round(opacity * 100)}%</span>
+              <input
+                type="range"
+                min={PIN_MIN_OPACITY}
+                max={PIN_MAX_OPACITY}
+                step={PIN_OPACITY_STEP}
+                value={opacity}
+                onChange={(event) => setOpacity(Number(event.target.value))}
+              />
+            </label>
+            <button type="button" className="close" title={t("cancel")} onClick={() => void closePin()}>×</button>
+          </div>
+        </div>
+      )}
       {menu && (
         <div className="pin-menu">
           <button onClick={() => { setMenu(false); void copyPin(idRef.current); }}>{t("copy")}</button>

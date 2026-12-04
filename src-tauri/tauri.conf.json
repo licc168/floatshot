@@ -17,7 +17,9 @@
         "width": 440,
         "height": 700,
         "resizable": false,
-        "center": true
+        "center": true,
+        "visible": false,
+        "backgroundColor": "#131416"
       }
     ],
     "security": {

@@ -100,9 +100,9 @@ export function History() {
         </aside>
       )}
       <footer>
-        <button onClick={() => selected.length ? void run(() => deleteCaptures(selected)) : setMessage(t("selectSome"))}>{t("delete")}</button>
+        <button className="danger" onClick={() => selected.length ? void run(() => deleteCaptures(selected)) : setMessage(t("selectSome"))}>{t("delete")}</button>
         <button onClick={() => selected.length ? void run(() => restoreCaptures(selected)) : setMessage(t("selectSome"))}>{t("restore")}</button>
-        <button onClick={() => void run(async () => {
+        <button className="danger" onClick={() => void run(async () => {
           const trashed = await listHistory("", "deleted");
           if (trashed.length === 0) {
             setMessage(t("trashEmpty"));
@@ -118,7 +118,7 @@ export function History() {
           const count = await exportCaptures(selected, dest);
           setMessage(String(count));
         })}>{t("export")}</button>
-        {message && <span>{message}</span>}
+        {message && <span className="muted">{message}</span>}
       </footer>
     </main>
   );

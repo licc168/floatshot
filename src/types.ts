@@ -24,12 +24,26 @@ export type Settings = {
 };
 
 export type WindowInfo = {
+  id?: number;
   title: string;
   x: number;
   y: number;
   width: number;
   height: number;
   z: number;
+};
+
+export type LivePinInfo = {
+  id: string;
+  kind: "window" | "region";
+  title: string;
+  fps: number;
+  paused: boolean;
+  topmost: boolean;
+  allWorkspaces: boolean;
+  status: "live" | "paused" | "minimized" | "closed" | "error";
+  width: number;
+  height: number;
 };
 
 export type PresetRect = {

@@ -34,6 +34,7 @@ type Props = {
   ) => Promise<string | void>;
   onPlainCopy?: (selection: Rect) => Promise<boolean>;
   onPlainPin?: (selection: Rect) => Promise<boolean>;
+  onLivePin?: (selection: Rect) => Promise<boolean>;
   onAnnotatedPin?: (pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number, selection: Rect, layers: Layer[]) => Promise<boolean>;
   onScroll?: () => void;
   onRecord?: () => void;
@@ -1415,6 +1416,9 @@ export function Annotator(props: Props) {
         <button className="wide" title={t("ocr")} onClick={() => void run("ocr")}>OCR</button>
         <button className="wide" title={t("translateHint")} onClick={() => void translateSelection()}>{t("translate")}</button>
         <span className="split" />
+        {props.mode === "capture" && props.onLivePin && (
+          <button title={t("livePin")} onClick={() => { if (!busy) void props.onLivePin?.(props.selection); }}><ToolIcon name="live-pin" /></button>
+        )}
         <button title={t("pin")} onClick={() => void run("pin")}><ToolIcon name="pin" /></button>
         <button title={t("save")} onClick={() => void run("save")}><ToolIcon name="save" /></button>
         <button className="danger" title={t("cancel")} onClick={props.onClose}><ToolIcon name="close" /></button>
@@ -1739,6 +1743,12 @@ function ToolIcon({ name }: { name: string }) {
         <>
           <path {...stroke} d="M12 17v5" />
           <path {...stroke} d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+        </>
+      )}
+      {name === "live-pin" && (
+        <>
+          <rect {...stroke} x="3.5" y="5" width="17" height="14" rx="2" />
+          <rect x="11.5" y="11" width="6.5" height="5" rx="1" fill="currentColor" />
         </>
       )}
       {name === "save" && <path {...stroke} d="M12 4v10M8 10l4 4 4-4M5 19h14" />}

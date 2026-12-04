@@ -5,6 +5,8 @@
 //! which is the one-to-two second gap after the frame appears. WebView2 can
 //! map the same bytes into the page instead.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, ICoreWebView2Environment12, ICoreWebView2_17,
@@ -18,11 +20,20 @@ pub fn post(window: &WebviewWindow, path: &str, slot: usize, generation: u64) {
         crate::util::trace("f1: buffer missing");
         return;
     };
-    let path = path.to_string();
+    let extra = serde_json::json!({
+        "slot": slot,
+        "generation": generation,
+        "path": path,
+        "width": image.width(),
+        "height": image.height(),
+    })
+    .to_string();
     let posted = window.with_webview(move |webview| {
-        if let Err(error) = send(&webview, image.as_raw(), image.width(), image.height(), &path, slot, generation) {
+        if let Err(error) = send_shared(&webview, image.as_raw(), &extra) {
             eprintln!("preview buffer: {error}");
             crate::util::trace(&format!("f1: buffer failed {error}"));
+        } else {
+            crate::util::trace(&format!("f1: buffer posted slot={slot} bytes={}", image.as_raw().len()));
         }
     });
     if let Err(error) = posted {
@@ -30,15 +41,45 @@ pub fn post(window: &WebviewWindow, path: &str, slot: usize, generation: u64) {
     }
 }
 
-fn send(
-    webview: &tauri::webview::PlatformWebview,
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    path: &str,
-    slot: usize,
-    generation: u64,
-) -> Result<(), String> {
+pub fn post_live(
+    window: &WebviewWindow,
+    id: &str,
+    image: &Arc<image::RgbaImage>,
+    seq: u64,
+    posting: Arc<AtomicBool>,
+) -> bool {
+    if posting.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    struct ResetFlag(Arc<AtomicBool>);
+    impl Drop for ResetFlag {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let guard = ResetFlag(posting);
+    let extra = serde_json::json!({
+        "kind": "live",
+        "id": id,
+        "seq": seq,
+        "width": image.width(),
+        "height": image.height(),
+    })
+    .to_string();
+    let image = Arc::clone(image);
+    let posted = window.with_webview(move |webview| {
+        let _guard = guard;
+        if let Err(error) = send_shared(&webview, image.as_raw(), &extra) {
+            eprintln!("live pin buffer: {error}");
+        }
+    });
+    if let Err(error) = posted {
+        eprintln!("live pin buffer: {error}");
+    }
+    true
+}
+
+fn send_shared(webview: &tauri::webview::PlatformWebview, pixels: &[u8], extra: &str) -> Result<(), String> {
     let environment = webview
         .environment()
         .cast::<ICoreWebView2Environment12>()
@@ -54,14 +95,6 @@ fn send(
         return Err("共享缓冲区是空的".into());
     }
     unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), destination, pixels.len()) };
-    let extra = serde_json::json!({
-        "slot": slot,
-        "generation": generation,
-        "path": path,
-        "width": width,
-        "height": height,
-    })
-    .to_string();
     let mut wide: Vec<u16> = extra.encode_utf16().collect();
     wide.push(0);
     unsafe {
@@ -72,6 +105,5 @@ fn send(
         )
     }
     .map_err(|error| error.to_string())?;
-    crate::util::trace(&format!("f1: buffer posted slot={slot} bytes={}", pixels.len()));
     Ok(())
 }

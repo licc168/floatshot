@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PIN_GLOW, centeredOrigin, fittedSize, isDoubleClick, nextScale, pinFrameOrigin, pinFrameSize, pinGlowCssPx, pinWindowSize } from "./pin.ts";
+import { PIN_GLOW, centeredOrigin, fittedSize, isDoubleClick, nextScale, pinFrameOrigin, pinFrameSize, pinGlowCssPx, pinWindowSize, resolveLiveTargetWindow } from "./pin.ts";
 
 test("fitted size keeps the aspect and stays inside the pin window", () => {
   const wide = fittedSize(800, 400, 420, 280);
@@ -66,4 +66,28 @@ test("zoom stays centered when the glow margin is part of the window", () => {
   const next = centeredOrigin(origin.x, origin.y, before.w, before.h, after.w, after.h);
   assert.equal(next.x + PIN_GLOW + zoomed.w / 2, x + w / 2);
   assert.equal(next.y + PIN_GLOW + zoomed.h / 2, y + h / 2);
+});
+
+test("resolveLiveTargetWindow binds clicked window and sub-region crops", () => {
+  const win = { id: 101, title: "Editor", x: 100, y: 80, width: 800, height: 600, z: 0 };
+  const back = { id: 202, title: "Browser", x: 0, y: 0, width: 1920, height: 1080, z: 1 };
+  const screen = { w: 1920, h: 1080 };
+
+  const full = resolveLiveTargetWindow({ x: 100, y: 80, w: 800, h: 600 }, screen, [win, back], win);
+  assert.equal(full?.window.id, 101);
+  assert.equal(full?.crop, null);
+
+  const resized = resolveLiveTargetWindow({ x: 150, y: 120, w: 400, h: 300 }, screen, [win, back], win);
+  assert.equal(resized?.window.id, 101);
+  assert.deepEqual(resized?.crop, { x: 50, y: 40, w: 400, h: 300 });
+
+  const dragged = resolveLiveTargetWindow({ x: 220, y: 180, w: 300, h: 200 }, screen, [win, back], null);
+  assert.equal(dragged?.window.id, 101);
+  assert.deepEqual(dragged?.crop, { x: 120, y: 100, w: 300, h: 200 });
+
+  const fullScreen = resolveLiveTargetWindow({ x: 0, y: 0, w: 1920, h: 1080 }, screen, [win, back], null);
+  assert.equal(fullScreen, null);
+
+  const spanning = resolveLiveTargetWindow({ x: 750, y: 100, w: 400, h: 300 }, screen, [win, back], null);
+  assert.equal(spanning, null);
 });

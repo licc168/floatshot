@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { listAiModels, pickDirectory, revealPath, storageDir, testAi } from "../api";
 import { parseBeautifyConfig } from "../editor/beautify";
 import { useI18n } from "../i18n";
@@ -19,7 +19,7 @@ const FIELDS = [
 ] as const;
 
 export function SettingsView() {
-  const { t, settings, update } = useI18n();
+  const { t, settings, theme, update } = useI18n();
   const [draft, setDraft] = useState<Settings>(settings);
   const [recording, setRecording] = useState<typeof FIELDS[number] | null>(null);
   const [folder, setFolder] = useState("");
@@ -32,6 +32,15 @@ export function SettingsView() {
 
   useEffect(() => setDraft(settings), [settings]);
   useEffect(() => { storageDir().then(setFolder).catch(() => setFolder("")); }, []);
+  useLayoutEffect(() => {
+    const resolved = draft.theme === "light" || draft.theme === "dark"
+      ? draft.theme
+      : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.dataset.theme = resolved;
+    return () => {
+      document.documentElement.dataset.theme = theme;
+    };
+  }, [draft.theme, theme]);
 
   useEffect(() => {
     const endpoint = draft.aiEndpoint.trim();
@@ -115,158 +124,162 @@ export function SettingsView() {
         <button className={tab === "capture" ? "on" : ""} onClick={() => setTab("capture")}>{t("captureTab")}</button>
         <button className={tab === "ai" ? "on" : ""} onClick={() => setTab("ai")}>{t("ai")}</button>
       </div>
-      {tab === "general" && <>
-      <section className="panel">
-        <div className="pair">
-          <label>{t("theme")}
-            <select value={draft.theme} onChange={(event) => setDraft({ ...draft, theme: event.target.value })}>
-              <option value="auto">{t("auto")}</option>
-              <option value="light">{t("light")}</option>
-              <option value="dark">{t("dark")}</option>
-            </select>
-          </label>
-          <label>{t("language")}
-            <select value={draft.language} onChange={(event) => setDraft({ ...draft, language: event.target.value })}>
-              <option value="auto">{t("auto")}</option>
-              <option value="zh">简体中文</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-        </div>
-      </section>
-      <section className="panel">
-        <h2>{t("hotkeys")}</h2>
-        <div className="hotkeys">
-          {FIELDS.map((field) => (
-            <div className="hotkey" key={field}>
-              <span>{labels[field]}</span>
-              <button className={recording === field ? "on key" : "key"} onClick={() => setRecording(field)}>
-                {recording === field ? t("press") : (shortcutLabel(draft[field]) || "—")}
-              </button>
-              <button className="ghost" onClick={() => setDraft({ ...draft, [field]: "" })}>{t("clear")}</button>
+      <div className="settings-body">
+        {tab === "general" && <>
+          <section className="panel">
+            <div className="pair">
+              <label>{t("theme")}
+                <select value={draft.theme} onChange={(event) => { setDraft({ ...draft, theme: event.target.value }); setMessage(""); }}>
+                  <option value="auto">{t("auto")}</option>
+                  <option value="light">{t("light")}</option>
+                  <option value="dark">{t("dark")}</option>
+                </select>
+              </label>
+              <label>{t("language")}
+                <select value={draft.language} onChange={(event) => { setDraft({ ...draft, language: event.target.value }); setMessage(""); }}>
+                  <option value="auto">{t("auto")}</option>
+                  <option value="zh">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
             </div>
-          ))}
-        </div>
-      </section>
-      </>}
-      {tab === "capture" && <>
-      <section className="panel">
-        <h2>{t("saveDir")}</h2>
-        <div className="row">
-          <input style={{ flex: 1 }} value={draft.saveDir} placeholder={folder} onChange={(event) => setDraft({ ...draft, saveDir: event.target.value })} />
-          <button onClick={() => {
-            void pickDirectory().then((picked) => {
-              if (picked) setDraft((current) => ({ ...current, saveDir: picked }));
-            });
-          }}>{t("browse")}</button>
-        </div>
-        <label className="check-row">
-          <input type="checkbox" checked={draft.quickSave} onChange={(event) => setDraft({ ...draft, quickSave: event.target.checked })} />
-          <span>{t("quickSave")}</span>
-        </label>
-      </section>
-      <section className="panel">
-        <h2>{t("filenameTemplate")}</h2>
-        <input value={draft.filenameTemplate} spellCheck={false} onChange={(event) => setDraft({ ...draft, filenameTemplate: event.target.value })} />
-        <div className="chips">
-          {["{date}", "{time}", "{datetime}", "{width}", "{height}"].map((token) => (
-            <button key={token} onClick={() => setDraft((current) => ({ ...current, filenameTemplate: `${current.filenameTemplate}${token}` }))}>{token}</button>
-          ))}
-        </div>
-        <p className="hint">{t("filenameHint")}</p>
-        <p className="path">{formatFilename(draft.filenameTemplate, { width: 1280, height: 720 })}</p>
-      </section>
-      <section className="panel">
-        <h2>{t("previewCorner")}</h2>
-        <label className="check-row">
-          <input type="checkbox" checked={draft.previewCard} onChange={(event) => setDraft({ ...draft, previewCard: event.target.checked })} />
-          <span>{t("previewCard")}</span>
-        </label>
-        <select value={draft.previewCorner} disabled={!draft.previewCard} onChange={(event) => setDraft({ ...draft, previewCorner: event.target.value })}>
-          <option value="br">{t("cornerBR")}</option>
-          <option value="bl">{t("cornerBL")}</option>
-          <option value="tr">{t("cornerTR")}</option>
-          <option value="tl">{t("cornerTL")}</option>
-        </select>
-      </section>
-      <section className="panel">
-        <h2>{t("defaultBeautify")}</h2>
-        <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
-          <span className="hint">{beautifyDefault.enabled ? t("beautifyOn") : t("beautifyOff")}</span>
-          {beautifyDefault.enabled && (
-            <button onClick={() => setDraft({ ...draft, defaultBeautify: "" })}>{t("reset")}</button>
-          )}
-        </div>
-      </section>
-      </>}
-      {tab === "ai" && <section className="panel">
-        <h2>{t("ai")}</h2>
-        <div className="pair">
-          <label>{t("aiProvider")}
-            <select value={draft.aiProvider} onChange={(event) => {
-              const provider = event.target.value;
-              const preset = AI_PRESETS.find((item) => item.id === provider);
-              setDraft({
-                ...draft,
-                aiProvider: provider,
-                aiEndpoint: preset?.endpoint ?? "",
-                aiModel: preset?.model ?? "",
-              });
-              setAiMessage("");
-            }}>
-              {AI_PRESETS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </section>
+          <section className="panel">
+            <h2>{t("hotkeys")}</h2>
+            <div className="hotkeys">
+              {FIELDS.map((field) => (
+                <div className="hotkey" key={field}>
+                  <span>{labels[field]}</span>
+                  <button className={recording === field ? "on key" : "key"} onClick={() => setRecording(field)}>
+                    {recording === field ? t("press") : (shortcutLabel(draft[field]) || "—")}
+                  </button>
+                  <button className="ghost" onClick={() => { setDraft({ ...draft, [field]: "" }); setMessage(""); }}>{t("clear")}</button>
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="panel">
+            <h2>{t("storage")}</h2>
+            <div className="row">
+              <input style={{ flex: 1 }} value={draft.storageDir} placeholder={folder} onChange={(event) => { setDraft({ ...draft, storageDir: event.target.value }); setMessage(""); }} />
+              <button onClick={() => void revealPath(draft.storageDir.trim() || folder)}>{t("openFolder")}</button>
+            </div>
+          </section>
+        </>}
+        {tab === "capture" && <>
+          <section className="panel">
+            <h2>{t("saveDir")}</h2>
+            <div className="row">
+              <input style={{ flex: 1 }} value={draft.saveDir} placeholder={folder} onChange={(event) => { setDraft({ ...draft, saveDir: event.target.value }); setMessage(""); }} />
+              <button onClick={() => {
+                void pickDirectory().then((picked) => {
+                  if (picked) {
+                    setDraft((current) => ({ ...current, saveDir: picked }));
+                    setMessage("");
+                  }
+                });
+              }}>{t("browse")}</button>
+            </div>
+            <label className="check-row">
+              <input type="checkbox" checked={draft.quickSave} onChange={(event) => { setDraft({ ...draft, quickSave: event.target.checked }); setMessage(""); }} />
+              <span>{t("quickSave")}</span>
+            </label>
+          </section>
+          <section className="panel">
+            <h2>{t("filenameTemplate")}</h2>
+            <input value={draft.filenameTemplate} spellCheck={false} onChange={(event) => { setDraft({ ...draft, filenameTemplate: event.target.value }); setMessage(""); }} />
+            <div className="chips">
+              {["{date}", "{time}", "{datetime}", "{width}", "{height}"].map((token) => (
+                <button key={token} onClick={() => { setDraft((current) => ({ ...current, filenameTemplate: `${current.filenameTemplate}${token}` })); setMessage(""); }}>{token}</button>
+              ))}
+            </div>
+            <p className="hint">{t("filenameHint")}</p>
+            <p className="path">{formatFilename(draft.filenameTemplate, { width: 1280, height: 720 })}</p>
+          </section>
+          <section className="panel">
+            <h2>{t("previewCorner")}</h2>
+            <label className="check-row">
+              <input type="checkbox" checked={draft.previewCard} onChange={(event) => { setDraft({ ...draft, previewCard: event.target.checked }); setMessage(""); }} />
+              <span>{t("previewCard")}</span>
+            </label>
+            <select value={draft.previewCorner} disabled={!draft.previewCard} onChange={(event) => { setDraft({ ...draft, previewCorner: event.target.value }); setMessage(""); }}>
+              <option value="br">{t("cornerBR")}</option>
+              <option value="bl">{t("cornerBL")}</option>
+              <option value="tr">{t("cornerTR")}</option>
+              <option value="tl">{t("cornerTL")}</option>
             </select>
-          </label>
-          <label>{t("aiModel")}
-            {modelChoices.length > 0 ? (
-              <select value={draft.aiModel} onChange={(event) => setDraft({ ...draft, aiModel: event.target.value })}>
-                {modelChoices.map((id) => <option key={id} value={id}>{id}</option>)}
+          </section>
+          <section className="panel">
+            <h2>{t("defaultBeautify")}</h2>
+            <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+              <span className="hint">{beautifyDefault.enabled ? t("beautifyOn") : t("beautifyOff")}</span>
+              {beautifyDefault.enabled && (
+                <button onClick={() => { setDraft({ ...draft, defaultBeautify: "" }); setMessage(""); }}>{t("reset")}</button>
+              )}
+            </div>
+          </section>
+        </>}
+        {tab === "ai" && <section className="panel">
+          <h2>{t("ai")}</h2>
+          <div className="pair">
+            <label>{t("aiProvider")}
+              <select value={draft.aiProvider} onChange={(event) => {
+                const provider = event.target.value;
+                const preset = AI_PRESETS.find((item) => item.id === provider);
+                setDraft({
+                  ...draft,
+                  aiProvider: provider,
+                  aiEndpoint: preset?.endpoint ?? "",
+                  aiModel: preset?.model ?? "",
+                });
+                setAiMessage("");
+                setMessage("");
+              }}>
+                {AI_PRESETS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-            ) : (
-              <input value={draft.aiModel} spellCheck={false} placeholder={loadingModels ? t("aiModelsLoading") : "grok-4.7-build-fast"} onChange={(event) => setDraft({ ...draft, aiModel: event.target.value })} />
-            )}
-          </label>
-        </div>
-        <label>{t("aiEndpoint")}
-          <input value={draft.aiEndpoint} spellCheck={false} placeholder="https://api.example.com/v1" onChange={(event) => setDraft({ ...draft, aiEndpoint: event.target.value })} />
-        </label>
-        <label>{t("aiKey")}
-          <input type="password" value={draft.aiApiKey} autoComplete="off" spellCheck={false} onChange={(event) => setDraft({ ...draft, aiApiKey: event.target.value })} />
-        </label>
-        <p className="hint">{loadingModels ? t("aiModelsLoading") : t("aiHint")}</p>
-        <div className="row">
-          <button disabled={testing} onClick={() => {
-            setTesting(true);
-            setAiMessage("");
-            void testAi({
-              provider: draft.aiProvider,
-              endpoint: draft.aiEndpoint,
-              apiKey: draft.aiApiKey,
-              model: draft.aiModel,
-            }).then((text) => setAiMessage(text)).catch((error: unknown) => {
-              setAiMessage(error instanceof Error ? error.message : String(error));
-            }).finally(() => setTesting(false));
-          }}>{testing ? t("aiTesting") : t("aiTest")}</button>
-          {aiMessage && <span className="muted">{aiMessage}</span>}
-        </div>
-      </section>}
-      {tab === "general" && (
-        <section className="panel">
-          <h2>{t("storage")}</h2>
-          <input value={draft.storageDir} placeholder={folder} onChange={(event) => setDraft({ ...draft, storageDir: event.target.value })} />
-          <div className="row">
-            <button onClick={() => void revealPath(folder)}>{t("openFolder")}</button>
+            </label>
+            <label>{t("aiModel")}
+              {modelChoices.length > 0 ? (
+                <select value={draft.aiModel} onChange={(event) => { setDraft({ ...draft, aiModel: event.target.value }); setMessage(""); }}>
+                  {modelChoices.map((id) => <option key={id} value={id}>{id}</option>)}
+                </select>
+              ) : (
+                <input value={draft.aiModel} spellCheck={false} placeholder={loadingModels ? t("aiModelsLoading") : "grok-4.7-build-fast"} onChange={(event) => { setDraft({ ...draft, aiModel: event.target.value }); setMessage(""); }} />
+              )}
+            </label>
           </div>
-        </section>
-      )}
-      <div className="savebar">
+          <label>{t("aiEndpoint")}
+            <input value={draft.aiEndpoint} spellCheck={false} placeholder="https://api.example.com/v1" onChange={(event) => { setDraft({ ...draft, aiEndpoint: event.target.value }); setMessage(""); }} />
+          </label>
+          <label>{t("aiKey")}
+            <input type="password" value={draft.aiApiKey} autoComplete="off" spellCheck={false} onChange={(event) => { setDraft({ ...draft, aiApiKey: event.target.value }); setMessage(""); }} />
+          </label>
+          <p className="hint">{loadingModels ? t("aiModelsLoading") : t("aiHint")}</p>
+          <div className="row">
+            <button disabled={testing} onClick={() => {
+              setTesting(true);
+              setAiMessage("");
+              void testAi({
+                provider: draft.aiProvider,
+                endpoint: draft.aiEndpoint,
+                apiKey: draft.aiApiKey,
+                model: draft.aiModel,
+              }).then((text) => setAiMessage(text)).catch((error: unknown) => {
+                setAiMessage(error instanceof Error ? error.message : String(error));
+              }).finally(() => setTesting(false));
+            }}>{testing ? t("aiTesting") : t("aiTest")}</button>
+            {aiMessage && <span className="muted">{aiMessage}</span>}
+          </div>
+        </section>}
+      </div>
+      <footer className="savebar">
+        <span className={message ? "save-status" : "save-status muted"}>{message}</span>
         <button className="primary" onClick={() => {
           update(draft).then(() => setMessage(t("saved"))).catch((error: unknown) => {
             setMessage(error instanceof Error ? error.message : String(error));
           });
-        }}>{t("save")}</button>
-        {message && <span className="muted">{message}</span>}
-      </div>
+        }}>{t("saveSettings")}</button>
+      </footer>
     </main>
   );
 }

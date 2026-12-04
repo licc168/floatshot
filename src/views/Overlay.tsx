@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Annotator } from "../editor/Annotator";
-import { aimOverlay, cancelCapture, commitHistory, commitHistoryRaw, copyAnnotatedRaw, copyCaptureRegion, copyPngBase64, copyPngRaw, currentCapture, isTauri, loadFrozen, ocrPng, onEvent, openRecording, overlayReady, pinAnnotated, pinAnnotatedRgba, pinCaptureRegion, pinHistory, pickSavePath, quickSavePng, rememberCaptureRegion, scrollCapture, setOverlayFollow, showPreviewCardRaw, waitPreviewFrame, writePng, type ShotImage } from "../api";
+import { aimOverlay, cancelCapture, commitHistory, commitHistoryRaw, copyAnnotatedRaw, copyCaptureRegion, copyPngBase64, copyPngRaw, currentCapture, isTauri, loadFrozen, ocrPng, onEvent, openRecording, overlayReady, pinAnnotated, pinAnnotatedRgba, pinCaptureRegion, pinHistory, pinLiveRegion, pickSavePath, quickSavePng, rememberCaptureRegion, scrollCapture, setOverlayFollow, showPreviewCardRaw, waitPreviewFrame, writePng, type ShotImage } from "../api";
 import { screenCssSize } from "../editor/draw";
 import { useI18n } from "../i18n";
 import { formatFilename } from "../lib/filename";
 import { clampRect, contains, fromCenter, hexToRgbString, isDragGlitch, normalize, panRect, square, type Rect } from "../lib/selection";
+import { resolveLiveTargetWindow } from "../lib/pin";
 import type { FrozenCapture, ScreenImage, WindowInfo } from "../types";
 
 function overlaySlot(): number {
@@ -25,6 +26,13 @@ function screenOf(capture: FrozenCapture, slot: number): ScreenImage | null {
 
 function isCursorScreen(capture: FrozenCapture, screen: ScreenImage): boolean {
   return screen.screenX === capture.originX && screen.screenY === capture.originY;
+}
+
+function sameWindowRect(win: WindowInfo, rect: Rect): boolean {
+  return Math.abs(win.x - rect.x) <= 2
+    && Math.abs(win.y - rect.y) <= 2
+    && Math.abs(win.width - rect.w) <= 2
+    && Math.abs(win.height - rect.h) <= 2;
 }
 
 export function Overlay() {
@@ -62,6 +70,7 @@ export function Overlay() {
   const spaceHeld = useRef(false);
   const altHeld = useRef(false);
   const modHeld = useRef(false);
+  const selectedWinRef = useRef<WindowInfo | null>(null);
   const toastTimer = useRef(0);
   const [armed, setArmed] = useState(false);
   const slot = overlaySlot();
@@ -98,6 +107,7 @@ export function Overlay() {
       cursorRef.current = null;
       setPointerActive(false);
       setHoveredWin(null);
+      selectedWinRef.current = null;
       setCapture(null);
       setImage(null);
       setSelection(null);
@@ -139,7 +149,9 @@ export function Overlay() {
       ownsFollow.current = cursorScreen;
       setArmed(cursorScreen);
       try {
-        const loaded = preloaded ?? await loadFrozen(screen.path || frozen.path, screen.width || frozen.width, screen.height || frozen.height);
+        const loaded = preloaded
+          ?? await waitPreviewFrame(slot, generation, 120)
+          ?? await loadFrozen(screen.path || frozen.path, screen.width || frozen.width, screen.height || frozen.height);
         if (dead || token !== wave || seen !== generation) return;
         setImage(loaded);
         setError("");
@@ -151,8 +163,12 @@ export function Overlay() {
       if (dead || token !== wave || seen !== generation) return;
       const preset = frozen.preset;
       let next: Rect | null = null;
+      selectedWinRef.current = null;
       if (preset && cursorScreen) {
         next = { x: Math.max(0, preset.x), y: Math.max(0, preset.y), w: preset.w, h: preset.h };
+        const pool = screen.windows ?? frozen.windows ?? [];
+        const matched = pool.find((win) => (win.id ?? 0) > 0 && sameWindowRect(win, next!));
+        if (matched) selectedWinRef.current = matched;
       }
       setCapture(frozen);
       setSelection(next);
@@ -466,6 +482,51 @@ export function Overlay() {
     }
   }
 
+  async function finishLivePin(region: Rect): Promise<boolean> {
+    if (!isTauri()) return false;
+    rememberRegion(region);
+    const x = Math.max(0, Math.round(region.x));
+    const y = Math.max(0, Math.round(region.y));
+    const w = Math.max(1, Math.round(Math.min(region.w, shot.naturalWidth - x)));
+    const h = Math.max(1, Math.round(Math.min(region.h, shot.naturalHeight - y)));
+    const pool = screen.windows != null
+      ? screen.windows
+      : (capture?.windows ?? []).map((item) => ({ ...item, x: item.x - screen.x, y: item.y - screen.y }));
+    const resolved = resolveLiveTargetWindow(
+      { x, y, w, h },
+      { w: shot.naturalWidth, h: shot.naturalHeight },
+      pool,
+      selectedWinRef.current,
+    );
+    try {
+      await pinLiveRegion({
+        x: screen.x + x,
+        y: screen.y + y,
+        width: w,
+        height: h,
+        screenX: screen.screenX,
+        screenY: screen.screenY,
+        localX: x,
+        localY: y,
+        bitmapW: shot.naturalWidth,
+        bitmapH: shot.naturalHeight,
+        pointW: screen.pointWidth || shot.naturalWidth,
+        pointH: screen.pointHeight || shot.naturalHeight,
+        windowId: resolved?.window.id,
+        windowTitle: resolved?.window.title || undefined,
+        windowCropX: resolved?.crop?.x,
+        windowCropY: resolved?.crop?.y,
+        windowCropW: resolved?.crop?.w,
+        windowCropH: resolved?.crop?.h,
+      });
+      await cancelCapture();
+      return true;
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
+    }
+  }
+
   async function finishCopy(region: Rect): Promise<boolean> {
     if (copying.current) return false;
     copying.current = true;
@@ -524,6 +585,7 @@ export function Overlay() {
     // Read modifiers from the pointer event only; sticky key refs can go stale.
     const wantDirectCopy = copyMode ? !modifiers?.alt : Boolean(modifiers?.ctrlOrMeta);
     if (moved && region && region.w > 4 && region.h > 4) {
+      selectedWinRef.current = null;
       const next = clampRect(region, { x: 0, y: 0, w: shot.naturalWidth, h: shot.naturalHeight });
       if (wantDirectCopy) void finishCopy(next);
       else setSelection(next);
@@ -539,6 +601,7 @@ export function Overlay() {
       void setOverlayFollow(true);
       return;
     }
+    selectedWinRef.current = target;
     const next = { x: target.x, y: target.y, w: target.width, h: target.height };
     if (wantDirectCopy) void finishCopy(next);
     else setSelection(next);
@@ -634,7 +697,7 @@ export function Overlay() {
           image={image}
           selection={selection}
           onSelectionChange={setSelection}
-          onResetSelection={() => { setSelection(null); updateDraft(null); }}
+          onResetSelection={() => { selectedWinRef.current = null; setSelection(null); updateDraft(null); }}
           editableSelection
           mode="capture"
           desktop
@@ -667,6 +730,7 @@ export function Overlay() {
           }}
           onPlainCopy={(region) => finishCopy(region)}
           onPlainPin={(region) => finishPin(region)}
+          onLivePin={(region) => finishLivePin(region)}
           onAnnotatedPin={async (pixels, width, height, region, layers) => {
             const x = Math.max(0, Math.round(region.x));
             const y = Math.max(0, Math.round(region.y));

@@ -393,8 +393,16 @@ fn validate_shortcut(text: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn list_history(app: AppHandle, query: String, filter: String) -> Result<Vec<HistoryItem>, String> {
-    library::list(&storage(&app)?, &query, &filter)
+pub fn home_ready(app: AppHandle) {
+    ui::reveal_home(&app);
+}
+
+#[tauri::command]
+pub async fn list_history(app: AppHandle, query: String, filter: String) -> Result<Vec<HistoryItem>, String> {
+    let root = storage(&app)?;
+    tauri::async_runtime::spawn_blocking(move || library::list(&root, &query, &filter))
+        .await
+        .map_err(err)?
 }
 
 // ---- Binary commit protocol ------------------------------------------------
@@ -724,6 +732,108 @@ pub async fn pin_capture_region(
     let wait = ui::open_memory(&app, root, image, place_x, place_y, place_w, place_h)?;
     reveal_pin_in_background(wait);
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn pin_live_region(
+    app: AppHandle,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    screen_x: i32,
+    screen_y: i32,
+    local_x: i32,
+    local_y: i32,
+    bitmap_w: u32,
+    bitmap_h: u32,
+    point_w: u32,
+    point_h: u32,
+    window_id: Option<u64>,
+    window_title: Option<String>,
+    window_crop_x: Option<i32>,
+    window_crop_y: Option<i32>,
+    window_crop_w: Option<u32>,
+    window_crop_h: Option<u32>,
+    fps: Option<u32>,
+) -> Result<(), String> {
+    library::trace("pin: live command");
+    let (place_x, place_y, place_w, place_h) = capture_session::desktop_rect(
+        screen_x, screen_y, local_x, local_y, width, height, bitmap_w, bitmap_h, point_w, point_h,
+    );
+    let taken = library::taken_capture(&app.state::<AppState>())?;
+    let image = tauri::async_runtime::spawn_blocking(move || library::crop_pin_image(taken, x, y, width, height))
+        .await
+        .map_err(err)??;
+    let target = match window_id.filter(|&id| id > 0) {
+        Some(id) => {
+            let crop = match (window_crop_w, window_crop_h) {
+                (Some(cw), Some(ch)) if cw > 0 && ch > 0 => Some(pin_session::LiveCrop {
+                    x: window_crop_x.unwrap_or(0),
+                    y: window_crop_y.unwrap_or(0),
+                    width: cw,
+                    height: ch,
+                }),
+                _ => None,
+            };
+            pin_session::LiveTarget::Window { id, crop }
+        }
+        None => pin_session::LiveTarget::Region {
+            x: place_x,
+            y: place_y,
+            width: place_w,
+            height: place_h,
+        },
+    };
+    let title = window_title.unwrap_or_default();
+    let fps = fps.unwrap_or(15);
+    let wait = ui::open_live_pin(&app, image, target, title, place_x, place_y, place_w, place_h, fps)?;
+    reveal_pin_in_background(wait);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pin_live_info(state: State<AppState>, id: String) -> Option<pin_session::LivePinInfo> {
+    pin_session::live_info(&state, &id)
+}
+
+#[tauri::command]
+pub fn pin_live_set_paused(window: tauri::WebviewWindow, paused: bool) -> Option<pin_session::LivePinInfo> {
+    let info = pin_session::set_live_paused(window.state::<AppState>().inner(), window.label(), paused);
+    if let Some(ref payload) = info {
+        let _ = window.app_handle().emit_to(window.label(), "pin-live-state", payload);
+    }
+    info
+}
+
+#[tauri::command]
+pub fn pin_live_set_fps(window: tauri::WebviewWindow, fps: u32) -> Option<pin_session::LivePinInfo> {
+    let info = pin_session::set_live_fps(window.state::<AppState>().inner(), window.label(), fps);
+    if let Some(ref payload) = info {
+        let _ = window.app_handle().emit_to(window.label(), "pin-live-state", payload);
+    }
+    info
+}
+
+#[tauri::command]
+pub fn pin_live_set_topmost(window: tauri::WebviewWindow, topmost: bool) -> Result<Option<pin_session::LivePinInfo>, String> {
+    ui::set_pin_topmost(&window, topmost)?;
+    let info = pin_session::set_live_flags(window.state::<AppState>().inner(), window.label(), Some(topmost), None);
+    if let Some(ref payload) = info {
+        let _ = window.app_handle().emit_to(window.label(), "pin-live-state", payload);
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn pin_live_set_all_workspaces(window: tauri::WebviewWindow, enabled: bool) -> Result<Option<pin_session::LivePinInfo>, String> {
+    ui::set_pin_all_workspaces(&window, enabled)?;
+    let info = pin_session::set_live_flags(window.state::<AppState>().inner(), window.label(), None, Some(enabled));
+    if let Some(ref payload) = info {
+        let _ = window.app_handle().emit_to(window.label(), "pin-live-state", payload);
+    }
+    Ok(info)
 }
 
 #[derive(serde::Deserialize)]
@@ -1106,6 +1216,21 @@ pub fn pin_standby(window: tauri::WebviewWindow) {
 #[tauri::command]
 pub fn pin_zoom(window: tauri::WebviewWindow, scale: f64) {
     ui::zoom_pin(&window, scale);
+}
+
+#[tauri::command]
+pub fn pin_resize_begin(window: tauri::WebviewWindow, dir: String) -> Result<bool, String> {
+    ui::begin_pin_resize(&window, &dir)
+}
+
+#[tauri::command]
+pub fn pin_resize_step(window: tauri::WebviewWindow) -> Option<f64> {
+    ui::step_pin_resize(&window)
+}
+
+#[tauri::command]
+pub fn pin_resize_end(window: tauri::WebviewWindow) {
+    ui::end_pin_resize(&window);
 }
 
 #[tauri::command]

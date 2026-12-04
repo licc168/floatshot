@@ -44,6 +44,7 @@ pub fn run() {
             commands::cancel_capture,
             commands::open_history,
             commands::open_settings,
+            commands::home_ready,
             commands::get_settings,
             commands::save_settings,
             commands::ai_test,
@@ -73,6 +74,12 @@ pub fn run() {
             commands::pin_file,
             commands::pin_png_base64,
             commands::pin_capture_region,
+            commands::pin_live_region,
+            commands::pin_live_info,
+            commands::pin_live_set_paused,
+            commands::pin_live_set_fps,
+            commands::pin_live_set_topmost,
+            commands::pin_live_set_all_workspaces,
             commands::pin_annotated,
             commands::pin_history,
             commands::pin_path,
@@ -81,6 +88,9 @@ pub fn run() {
             commands::pin_ready,
             commands::pin_standby,
             commands::pin_zoom,
+            commands::pin_resize_begin,
+            commands::pin_resize_step,
+            commands::pin_resize_end,
             commands::close_all_pins,
             commands::edit_pin,
             commands::save_pin,
@@ -131,12 +141,8 @@ pub fn run() {
             }
             shotlet_core::capture_session::prepare_access();
             commands::shortcut_log(app.handle(), "setup complete");
-            if let Err(error) = ui::prepare_overlay(app.handle()) {
-                eprintln!("overlay: {error}");
-            }
             ui::begin_follow(app.handle());
-            ui::replenish_pin(app.handle());
-            capture::sweep_temp_files(&pin_session::live_files(app.state::<AppState>().inner()));
+            ui::schedule_startup_reveal(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {

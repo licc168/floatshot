@@ -1,3 +1,4 @@
+pub mod live;
 mod windows_list;
 
 use image::{imageops, RgbaImage};
@@ -796,8 +797,8 @@ mod tests {
     #[test]
     fn top_window_at_picks_the_front_window() {
         let windows = vec![
-            WindowInfo { title: "back".into(), x: 0, y: 0, width: 100, height: 80, z: 2 },
-            WindowInfo { title: "front".into(), x: 10, y: 10, width: 40, height: 30, z: 0 },
+            WindowInfo { id: 1, title: "back".into(), x: 0, y: 0, width: 100, height: 80, z: 2 },
+            WindowInfo { id: 2, title: "front".into(), x: 10, y: 10, width: 40, height: 30, z: 0 },
         ];
         let picked = top_window_at(&windows, 20, 20).unwrap();
         assert_eq!(picked.x, 10);
