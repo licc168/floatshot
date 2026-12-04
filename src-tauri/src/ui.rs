@@ -1101,54 +1101,113 @@ fn restore_foreground() {
     }
 }
 
+pub fn apply_window_chrome(window: &WebviewWindow, pref: &str, frameless_rounded: bool) {
+    let target = match pref {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    let _ = window.set_theme(target);
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{FALSE, TRUE};
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let is_dark = match pref {
+            "dark" => true,
+            "light" => false,
+            _ => matches!(window.theme(), Ok(tauri::Theme::Dark)),
+        };
+        let dark = if is_dark { TRUE } else { FALSE };
+        unsafe {
+            // DWMWA_USE_IMMERSIVE_DARK_MODE (20 on Win11/20H1+, 19 on older Win10).
+            let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &dark as *const _ as *const _, std::mem::size_of_val(&dark) as u32);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(19), &dark as *const _ as *const _, std::mem::size_of_val(&dark) as u32);
+            if frameless_rounded {
+                // DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2) on Win11.
+                let corner: u32 = 2;
+                let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(33), &corner as *const _ as *const _, std::mem::size_of_val(&corner) as u32);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = frameless_rounded;
+}
+
+pub fn sync_all_window_themes(app: &AppHandle, pref: &str) {
+    let pref = pref.to_string();
+    let _ = on_main(app, move |app| {
+        for (label, frameless) in [("main", true), ("settings", true), ("history", false), ("editor", false)] {
+            if let Some(window) = app.get_webview_window(label) {
+                apply_window_chrome(&window, &pref, frameless);
+            }
+        }
+    });
+}
+
 fn show_history(app: &AppHandle) -> Result<(), String> {
+    let pref = read_settings(app).map(|s| s.theme).unwrap_or_default();
     if let Some(window) = app.get_webview_window("history") {
+        apply_window_chrome(&window, &pref, false);
         window.show().ok();
         window.unminimize().ok();
         window.set_focus().ok();
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "history", view_url("view=history"))
+    let window = WebviewWindowBuilder::new(app, "history", view_url("view=history"))
         .title("Shotlet 历史")
         .inner_size(980.0, 680.0)
         .min_inner_size(720.0, 480.0)
         .center()
         .build()
-        .map(|_| ())
-        .map_err(err)
+        .map_err(err)?;
+    apply_window_chrome(&window, &pref, false);
+    Ok(())
 }
 
 fn show_settings(app: &AppHandle) -> Result<(), String> {
-    let size = LogicalSize::new(520.0, 680.0);
+    let size = LogicalSize::new(520.0, 660.0);
+    let pref = read_settings(app).map(|s| s.theme).unwrap_or_default();
     if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.set_decorations(false);
         let _ = window.set_size(size);
+        apply_window_chrome(&window, &pref, true);
         window.show().ok();
         window.unminimize().ok();
         window.set_focus().ok();
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "settings", view_url("view=settings"))
+    let window = WebviewWindowBuilder::new(app, "settings", view_url("view=settings"))
         .title("Shotlet 设置")
+        .decorations(false)
+        .shadow(true)
         .inner_size(size.width, size.height)
         .resizable(false)
         .center()
         .build()
-        .map(|_| ())
-        .map_err(err)
+        .map_err(err)?;
+    apply_window_chrome(&window, &pref, true);
+    Ok(())
 }
 
 pub fn open_editor(app: &AppHandle) -> Result<(), String> {
     let app = app.clone();
     on_main(&app, move |app| {
+        let pref = read_settings(app).map(|s| s.theme).unwrap_or_default();
         if let Some(window) = app.get_webview_window("editor") {
             let _ = window.close();
         }
-        let _ = WebviewWindowBuilder::new(app, "editor", view_url("view=editor"))
+        if let Ok(window) = WebviewWindowBuilder::new(app, "editor", view_url("view=editor"))
             .title("Shotlet 编辑")
             .inner_size(1100.0, 760.0)
             .min_inner_size(760.0, 520.0)
             .center()
-            .build();
+            .build()
+        {
+            apply_window_chrome(&window, &pref, false);
+        }
     })
 }
 

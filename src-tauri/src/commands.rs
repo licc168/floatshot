@@ -380,6 +380,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     }
     apply_shortcuts(&app, &settings)?;
     ui::rebuild_tray_menu(&app)?;
+    ui::sync_all_window_themes(&app, &settings.theme);
     let _ = app.emit("settings-changed", &settings);
     Ok(())
 }
@@ -1577,6 +1578,16 @@ pub async fn stop_recording(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub fn storage_dir(app: AppHandle) -> Result<String, String> {
     Ok(storage(&app)?.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn pin_clipboard(app: AppHandle) -> Result<(), String> {
+    pin_clipboard_now(&app).await
+}
+
+#[tauri::command]
+pub fn preview_window_theme(app: AppHandle, theme: String) {
+    ui::sync_all_window_themes(&app, &theme);
 }
 
 #[tauri::command]

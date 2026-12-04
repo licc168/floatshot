@@ -1177,3 +1177,31 @@ function demoCapture(): FrozenCapture {
 export function rememberEditor(payload: EditorPayload) {
   sessionStorage.setItem("shotlet-editor", JSON.stringify(payload));
 }
+
+export async function pinClipboard(): Promise<void> {
+  if (!isTauri()) return;
+  await call("pin_clipboard");
+}
+
+export async function previewWindowTheme(theme: string): Promise<void> {
+  if (!isTauri()) return;
+  await call("preview_window_theme", { theme });
+}
+
+export async function dragCurrentWindow(): Promise<void> {
+  if (!isTauri()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().startDragging();
+}
+
+export async function minimizeCurrentWindow(): Promise<void> {
+  if (!isTauri()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().minimize();
+}
+
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauri()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().close();
+}

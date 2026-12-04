@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
-import { copyFile, homeReady, imageSrc, listHistory, onEvent, openHistory, openSettings, pinFile, startCapture } from "../api";
+import {
+  closeCurrentWindow,
+  copyFile,
+  dragCurrentWindow,
+  homeReady,
+  imageSrc,
+  listHistory,
+  minimizeCurrentWindow,
+  onEvent,
+  openHistory,
+  openSettings,
+  pinClipboard,
+  pinFile,
+  startCapture,
+} from "../api";
 import { useI18n } from "../i18n";
 import { shortcutKeys } from "../lib/shortcut";
 import type { HistoryItem } from "../types";
@@ -41,58 +55,119 @@ export function Home() {
 
   return (
     <main className="home">
-      <header className="home-top">
+      <header
+        className="home-top"
+        onPointerDown={(event) => {
+          if (!(event.target as HTMLElement).closest("button")) void dragCurrentWindow();
+        }}
+      >
         <div className="home-brand">
           <span className="home-logo" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
               <path d="M5.2 2.5H3.5a1 1 0 0 0-1 1v1.7M10.8 2.5h1.7a1 1 0 0 1 1 1v1.7M5.2 13.5H3.5a1 1 0 0 1-1-1v-1.7M10.8 13.5h1.7a1 1 0 0 0 1-1v-1.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               <rect x="5.5" y="5.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
             </svg>
           </span>
           <div className="home-brand-text">
             <strong>Shotlet</strong>
-            <h1>{t("tagline")}</h1>
+            <h1 title={t("tagline")}>{t("tagline")}</h1>
           </div>
         </div>
-        <nav className="home-nav">
-          <button className="nav-pill" onClick={() => void openHistory()}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M8 4.8v3.4l2.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        <div className="home-chrome">
+          <nav className="home-nav">
+            <button type="button" className="nav-pill" onClick={() => void openHistory()}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M8 4.8v3.4l2.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>{t("history")}</span>
+            </button>
+            <button type="button" className="nav-pill" onClick={() => void openSettings()}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <circle cx="5.5" cy="4.5" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
+                <circle cx="10.5" cy="8" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
+                <circle cx="6.5" cy="11.5" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+              <span>{t("settings")}</span>
+            </button>
+          </nav>
+          <span className="chrome-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="win-btn"
+            aria-label="Minimize"
+            onClick={() => void minimizeCurrentWindow()}
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 6h7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
-            <span>{t("history")}</span>
           </button>
-          <button className="nav-pill" onClick={() => void openSettings()}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              <circle cx="5.5" cy="4.5" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="10.5" cy="8" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="6.5" cy="11.5" r="1.4" fill="var(--panel)" stroke="currentColor" strokeWidth="1.4" />
+          <button
+            type="button"
+            className="win-btn close"
+            aria-label={t("cancel")}
+            onClick={() => void closeCurrentWindow()}
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M3 3l6 6M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
-            <span>{t("settings")}</span>
           </button>
-        </nav>
+        </div>
       </header>
-      <button className="primary home-capture" disabled={busy} onClick={() => {
-        setBusy(true);
-        setMessage("");
-        startCapture().catch((error: unknown) => {
-          setMessage(error instanceof Error ? error.message : String(error));
-        }).finally(() => setBusy(false));
-      }}>
-        <span className="home-capture-label">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            <circle cx="8" cy="8" r="3.4" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
-          <span>{t("capture")}</span>
-        </span>
-        {captureKeys.length > 0 && (
-          <span className="home-keys">
-            {captureKeys.map((key) => <kbd key={key}>{key}</kbd>)}
+      <div className="home-actions">
+        <button type="button" className="primary home-capture" disabled={busy} onClick={() => {
+          setBusy(true);
+          setMessage("");
+          startCapture().catch((error: unknown) => {
+            setMessage(error instanceof Error ? error.message : String(error));
+          }).finally(() => setBusy(false));
+        }}>
+          <span className="home-capture-label">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <circle cx="8" cy="8" r="3.4" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+            <span>{t("capture")}</span>
           </span>
-        )}
-      </button>
+          {captureKeys.length > 0 && (
+            <span className="home-keys">
+              {captureKeys.map((key) => <kbd key={key}>{key}</kbd>)}
+            </span>
+          )}
+        </button>
+        <button type="button" className="home-pin" disabled={busy} onClick={() => {
+          setBusy(true);
+          setMessage("");
+          pinClipboard()
+            .then(() => setMessage(t("pinned")))
+            .catch(async (error: unknown) => {
+              if (items[0]) {
+                await pinFile(items[0].file, 120, 120);
+                setMessage(t("pinned"));
+                return;
+              }
+              throw error;
+            })
+            .catch((error: unknown) => {
+              setMessage(error instanceof Error ? error.message : String(error));
+            })
+            .finally(() => setBusy(false));
+        }}>
+          <span className="home-capture-label">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2.2" y="3.2" width="8.2" height="6.8" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+              <rect x="5.4" y="6" width="8.4" height="6.8" rx="1.6" fill="var(--bg)" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+            <span>{t("pin")}</span>
+          </span>
+          {pinKeys.length > 0 && (
+            <span className="home-keys">
+              {pinKeys.map((key) => <kbd key={key}>{key}</kbd>)}
+            </span>
+          )}
+        </button>
+      </div>
       {message && (
         <div className="home-toast" role="status">
           <span className="home-toast-dot" aria-hidden="true" />
@@ -106,63 +181,65 @@ export function Home() {
             <h2>{t("recent")}</h2>
             {items.length > 0 && <span className="count-pill">{items.length}</span>}
           </div>
-          {pinKeys.length > 0 && (
-            <p className="key-group">
-              <span className="muted">{t("pinHotkey")}</span>
-              {pinKeys.map((key) => <kbd key={key}>{key}</kbd>)}
-            </p>
+          {items.length > 0 && (
+            <button type="button" className="ghost recent-more" onClick={() => void openHistory()}>
+              {t("history")} →
+            </button>
           )}
         </div>
         {loaded && items.length === 0 ? <p className="muted empty-note">{t("empty")}</p> : (
           <div className="thumbs">
-            {items.map((item) => (
-              <div
-                key={item.id}
-                role="button"
-                tabIndex={0}
-                className="thumb"
-                title={item.name}
-                onClick={() => void openHistory()}
-                onKeyDown={(event) => {
-                  if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                    event.preventDefault();
-                    void openHistory();
-                  }
-                }}
-              >
-                <div className="thumb-media">
-                  <img src={imageSrc(item.file)} alt={item.name} loading="lazy" decoding="async" />
-                  <div className="thumb-actions">
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void copyFile(item.file)
-                          .then(() => setMessage(t("copied")))
-                          .catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
-                      }}
-                    >
-                      {t("copy")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void pinFile(item.file, 80, 80)
-                          .then(() => setMessage(t("pinned")))
-                          .catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
-                      }}
-                    >
-                      {t("pin")}
-                    </button>
+            {items.map((item) => {
+              const title = formatDisplayName(item, t("capture"));
+              return (
+                <div
+                  key={item.id}
+                  role="button"
+                  tabIndex={0}
+                  className="thumb"
+                  title={item.name}
+                  onClick={() => void openHistory()}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                      event.preventDefault();
+                      void openHistory();
+                    }
+                  }}
+                >
+                  <div className="thumb-media">
+                    <img src={imageSrc(item.file)} alt={title} loading="lazy" decoding="async" />
+                    <div className="thumb-actions">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void copyFile(item.file)
+                            .then(() => setMessage(t("copied")))
+                            .catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
+                        }}
+                      >
+                        {t("copy")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void pinFile(item.file, 80, 80)
+                            .then(() => setMessage(t("pinned")))
+                            .catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
+                        }}
+                      >
+                        {t("pin")}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="thumb-meta">
+                    <span className="thumb-name">{title}</span>
+                    <small>{formatWhen(item.createdAt)}</small>
                   </div>
                 </div>
-                <div className="thumb-meta">
-                  <span className="thumb-name">{item.name}</span>
-                  <small>{formatWhen(item.createdAt)}</small>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -171,9 +248,22 @@ export function Home() {
   );
 }
 
+function formatDisplayName(item: HistoryItem, fallback: string): string {
+  const trimmed = item.name.trim();
+  if (/^(截图|Capture)\s+\d{10,}(?:-\d+)?$/i.test(trimmed)) {
+    return item.width > 0 && item.height > 0 ? `${item.width} × ${item.height}` : fallback;
+  }
+  return trimmed || fallback;
+}
+
 function formatWhen(ms: number): string {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  return sameDay ? time : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 }

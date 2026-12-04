@@ -72,6 +72,8 @@ pub fn run() {
             commands::copy_annotated,
             commands::copy_annotated_raw,
             commands::pin_file,
+            commands::pin_clipboard,
+            commands::preview_window_theme,
             commands::pin_png_base64,
             commands::pin_capture_region,
             commands::pin_live_region,
@@ -136,6 +138,10 @@ pub fn run() {
                 eprintln!("asset scope: {error}");
             }
             app.manage(AppState::new(preferences.clone()));
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.set_decorations(false);
+                ui::apply_window_chrome(&main_win, &preferences.theme, true);
+            }
             if let Err(error) = ui::install_tray(app.handle()) {
                 eprintln!("tray: {error}");
             }
