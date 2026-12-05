@@ -8,11 +8,11 @@
 
 A lightweight, native macOS & Windows utility for **cross-Space corner Live PiP**, **in-image AI translation**, **offline OCR**, **window beautification**, **auto-scroll stitching**, and **locked-window recording**—built with Tauri 2, Rust, and React.
 
-`v0.1.0` · `macOS 13+` · `Windows 10/11` · `Rust + Tauri 2` · `100% Local First`
+`v0.1.0` · `macOS 13+` · `Windows 10/11` · `Rust + Tauri 2` · `100% Local First` · [`Commons Clause`](./LICENSE)
 
 [**Download Releases**](https://github.com/licc168/floatshot/releases/latest) · [**Interactive Website**](https://licc168.github.io/floatshot/?lang=en) · [简体中文](./README.md) | **English**
 
-[Why FloatShot](#-why-floatshot) · [Core Capabilities](#-core-capabilities) · [Installation](#-installation--first-launch) · [Shortcuts](#-keyboard-shortcuts) · [Privacy](#-local-by-design-privacy) · [Architecture & Dev](#️-architecture--local-development)
+[Why FloatShot](#-why-floatshot) · [Core Capabilities](#-core-capabilities) · [Installation](#-installation--first-launch) · [Shortcuts](#-keyboard-shortcuts) · [Privacy](#-local-by-design-privacy) · [Architecture & Dev](#️-architecture--local-development) · [License](#-license-no-commercial-sale)
 
 <br/>
 
@@ -192,3 +192,12 @@ npm run site:build
 - Settings: `<AppDataDir>/settings.json`
 - History & non-destructive layer documents: `<AppDataDir>/history/`
 - Recordings: `<VideosDir>/Shotlet/`
+
+---
+
+## 📄 License (No Commercial Sale)
+
+This project is source-available under [**Apache License 2.0 with Commons Clause v1.0**](./LICENSE):
+
+- **Allowed**: Everyday free use, studying the source code, compiling personal modifications locally, and submitting Issues or Pull Requests to this repository.
+- **Strictly Prohibited**: Without prior written permission from the copyright holder (`licc168`), you may **not** sell, resell, commercially redistribute, bundle into a paid product, offer paid support/hosting derived from this Software, or **rebrand/republish it to the Mac App Store, Microsoft Store, or third-party marketplaces for profit**. The `FloatShot` / `浮影` name and logos remain reserved.
