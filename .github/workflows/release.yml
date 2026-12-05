@@ -16,6 +16,9 @@ on:
           - windows-x64
         default: all
 
+permissions:
+  contents: write
+
 jobs:
   setup:
     runs-on: ubuntu-latest
@@ -44,6 +47,18 @@ jobs:
               handle.write(json.dumps(items))
               handle.write("\nEOF\n")
           PY
+
+      - name: Ensure GitHub Release exists
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" \
+              --title "FloatShot ${TAG}" \
+              --notes $'Windows 安装包为 NSIS (.exe) 和 MSI。\nmacOS 包含 Apple Silicon (aarch64) 与 Intel (x64) 的 DMG。\n首次在 macOS 打开若提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：xattr -dr com.apple.quarantine /Applications/FloatShot.app'
+          fi
 
   publish:
     needs: setup

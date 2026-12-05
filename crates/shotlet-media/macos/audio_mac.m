@@ -86,6 +86,11 @@ static int16_t shotlet_float_to_s16(float sample) {
     return (int16_t)rounded;
 }
 
+static BOOL shotlet_is_macos_13_or_newer(void) {
+    NSOperatingSystemVersion minVer = {13, 0, 0};
+    return [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:minVer];
+}
+
 @interface ShotletAudioRecorder : NSObject <AVCaptureAudioDataOutputSampleBufferDelegate> {
 @public
     FILE *_fp;
@@ -103,6 +108,8 @@ static int16_t shotlet_float_to_s16(float sample) {
 - (BOOL)finishAndReturnError:(NSString **)errorOut;
 @end
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
 API_AVAILABLE(macos(13.0))
 @interface ShotletSpeakerOutput : NSObject <SCStreamOutput, SCStreamDelegate>
 @property (nonatomic, weak) ShotletAudioRecorder *recorder;
@@ -122,6 +129,7 @@ API_AVAILABLE(macos(13.0))
     (void)error;
 }
 @end
+#pragma clang diagnostic pop
 
 @implementation ShotletAudioRecorder
 
@@ -383,7 +391,9 @@ API_AVAILABLE(macos(13.0))
     }
 
     if (_speakerStream != nil) {
-        if (@available(macOS 13.0, *)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+        if (shotlet_is_macos_13_or_newer()) {
             SCStream *stream = (SCStream *)_speakerStream;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
             [stream stopCaptureWithCompletionHandler:^(NSError * _Nullable error) {
@@ -392,6 +402,7 @@ API_AVAILABLE(macos(13.0))
             }];
             dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
         }
+#pragma clang diagnostic pop
         _speakerStream = nil;
         _speakerOutput = nil;
     }
@@ -534,7 +545,9 @@ static BOOL shotlet_start_mic(ShotletAudioRecorder *recorder, NSString **errorOu
 }
 
 static BOOL shotlet_start_speaker(ShotletAudioRecorder *recorder, NSString **errorOut) {
-    if (@available(macOS 13.0, *)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+    if (shotlet_is_macos_13_or_newer()) {
         __block SCShareableContent *shareable = nil;
         __block NSError *contentError = nil;
         dispatch_semaphore_t contentSem = dispatch_semaphore_create(0);
@@ -615,6 +628,7 @@ static BOOL shotlet_start_speaker(ShotletAudioRecorder *recorder, NSString **err
         }
         return NO;
     }
+#pragma clang diagnostic pop
 }
 
 void *shotlet_audio_start(const char *kind, const char *wav_path, char **error_out) {
