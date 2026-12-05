@@ -13,7 +13,7 @@ mod backend;
 #[path = "live_poll.rs"]
 mod backend;
 
-pub const ALLOWED_FPS: [u32; 5] = [1, 5, 15, 30, 60];
+pub const ALLOWED_FPS: [u32; 6] = [1, 5, 10, 15, 30, 60];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LiveCrop {
@@ -56,15 +56,25 @@ pub struct LiveControls {
     fps: AtomicU32,
     paused: AtomicBool,
     stop: AtomicBool,
+    cursor: AtomicBool,
 }
 
 impl LiveControls {
     pub fn new(fps: u32) -> Self {
+        Self::with_cursor(fps, false)
+    }
+
+    pub fn with_cursor(fps: u32, cursor: bool) -> Self {
         Self {
             fps: AtomicU32::new(clamp_fps(fps)),
             paused: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            cursor: AtomicBool::new(cursor),
         }
+    }
+
+    pub fn capture_cursor(&self) -> bool {
+        self.cursor.load(Ordering::Relaxed)
     }
 
     pub fn fps(&self) -> u32 {
@@ -127,7 +137,16 @@ pub fn start(
     fps: u32,
     on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>,
 ) -> Result<LiveStream, String> {
-    let controls = Arc::new(LiveControls::new(fps));
+    start_with_cursor(target, fps, false, on_event)
+}
+
+pub fn start_with_cursor(
+    target: LiveTarget,
+    fps: u32,
+    cursor: bool,
+    on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>,
+) -> Result<LiveStream, String> {
+    let controls = Arc::new(LiveControls::with_cursor(fps, cursor));
     let thread = backend::start(target, Arc::clone(&controls), on_event)?;
     Ok(LiveStream {
         controls,

@@ -14,7 +14,7 @@ pub struct OverlayPlace {
 }
 
 use crate::capture::FrozenCapture;
-use crate::record::Recorder;
+use crate::record_session::RecordBook;
 use crate::settings::Settings;
 
 pub struct EditorSession {
@@ -63,8 +63,7 @@ pub struct AppState {
     pub pins: Mutex<crate::pin_session::PinBook>,
     pub pin_group: Mutex<u8>,
     pub pins_hidden: Mutex<bool>,
-    pub recorder: Mutex<Option<Recorder>>,
-    pub pending_record: Mutex<Option<(i32, i32, u32, u32)>>,
+    pub records: Mutex<RecordBook>,
     pub last_region: Mutex<Option<LastRegion>>,
     pub preview: Mutex<Option<PreviewCardData>>,
     pub overlay_follow: AtomicBool,
@@ -86,8 +85,7 @@ impl AppState {
             pins: Mutex::new(crate::pin_session::PinBook::default()),
             pin_group: Mutex::new(0),
             pins_hidden: Mutex::new(false),
-            recorder: Mutex::new(None),
-            pending_record: Mutex::new(None),
+            records: Mutex::new(RecordBook::default()),
             last_region: Mutex::new(None),
             preview: Mutex::new(None),
             overlay_follow: AtomicBool::new(false),

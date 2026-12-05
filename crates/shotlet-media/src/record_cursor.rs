@@ -5,13 +5,73 @@ pub fn paint_cursor(image: &mut RgbaImage, origin_x: i32, origin_y: i32) {
     {
         paint_windows(image, origin_x, origin_y);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        paint_macos(image, origin_x, origin_y);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (image, origin_x, origin_y);
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
+pub fn paint_cursor_at(image: &mut RgbaImage, rel_x: i32, rel_y: i32) {
+    const ROWS: [&[u8]; 18] = [
+        b"W.",
+        b"WB.",
+        b"WBB.",
+        b"WBBB.",
+        b"WBBBB.",
+        b"WBBBBB.",
+        b"WBBBBBB.",
+        b"WBBBBBBB.",
+        b"WBBBBBBBB.",
+        b"WBBBBBBBBB.",
+        b"WBBBBWWWWW.",
+        b"WBBWBBW...",
+        b"WBW.WBBW..",
+        b"WW..WBBW..",
+        b"W....WBBW.",
+        b".....WBBW.",
+        b"......WW..",
+        b"..........",
+    ];
+    let width = image.width() as i32;
+    let height = image.height() as i32;
+    if rel_x < -24 || rel_y < -24 || rel_x >= width + 24 || rel_y >= height + 24 {
+        return;
+    }
+    for (dy, row) in ROWS.iter().enumerate() {
+        let py = rel_y + dy as i32;
+        if py < 0 || py >= height {
+            continue;
+        }
+        for (dx, &cell) in row.iter().enumerate() {
+            let px = rel_x + dx as i32;
+            if px < 0 || px >= width {
+                continue;
+            }
+            let (r, g, b, a) = match cell {
+                b'W' => (255, 255, 255, 255),
+                b'B' => (20, 22, 26, 255),
+                _ => continue,
+            };
+            let pixel = image.get_pixel_mut(px as u32, py as u32);
+            blend_pixel(&mut pixel.0, r, g, b, a);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn paint_macos(image: &mut RgbaImage, origin_x: i32, origin_y: i32) {
+    let Some((cx, cy)) = shotlet_capture::cursor_point() else {
+        return;
+    };
+    paint_cursor_at(image, cx - origin_x, cy - origin_y);
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
 pub fn blend_pixel(dst: &mut [u8; 4], r: u8, g: u8, b: u8, a: u8) {
     if a == 0 {
         return;
@@ -317,5 +377,13 @@ mod tests {
     fn painting_the_cursor_does_not_panic() {
         let mut image = image::RgbaImage::new(80, 60);
         super::paint_cursor(&mut image, 0, 0);
+    }
+
+    #[test]
+    fn paint_cursor_at_draws_arrow_without_panic() {
+        let mut image = image::RgbaImage::from_pixel(40, 40, image::Rgba([30, 40, 50, 255]));
+        super::paint_cursor_at(&mut image, 10, 10);
+        assert_eq!(image.get_pixel(10, 10).0, [255, 255, 255, 255]);
+        assert_eq!(image.get_pixel(11, 11).0, [20, 22, 26, 255]);
     }
 }

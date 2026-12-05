@@ -40,7 +40,7 @@ export function Editor() {
     };
   }, []);
 
-  if (!image) return <main className="home"><p>{error || t("busy")}</p></main>;
+  if (!image) return <main className="editor-empty"><div className="panel"><p>{error || t("busy")}</p></div></main>;
 
   function replaceImage(next: HTMLImageElement, layers: Layer[]) {
     setImage(next);

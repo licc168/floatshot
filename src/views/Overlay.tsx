@@ -55,6 +55,7 @@ export function Overlay() {
   const draftRef = useRef<Rect | null>(null);
   const copying = useRef(false);
   const scrolling = useRef(false);
+  const recordingRef = useRef(false);
   const loupeRef = useRef<HTMLCanvasElement>(null);
   const loupeHostRef = useRef<HTMLDivElement>(null);
   const loupeLabelRef = useRef<HTMLSpanElement>(null);
@@ -99,6 +100,7 @@ export function Overlay() {
       draftRef.current = null;
       copying.current = false;
       scrolling.current = false;
+      recordingRef.current = false;
       cancelAnimationFrame(raf.current);
       raf.current = 0;
       stopDragListen.current?.();
@@ -761,6 +763,17 @@ export function Overlay() {
             }
           }}
           onRecord={() => {
+            if (recordingRef.current) return;
+            recordingRef.current = true;
+            const pool = screen.windows != null
+              ? screen.windows
+              : (capture?.windows ?? []).map((item) => ({ ...item, x: item.x - screen.x, y: item.y - screen.y }));
+            const resolved = resolveLiveTargetWindow(
+              { x: Math.round(selection.x), y: Math.round(selection.y), w: Math.round(selection.w), h: Math.round(selection.h) },
+              { w: image.naturalWidth, h: image.naturalHeight },
+              pool,
+              selectedWinRef.current,
+            );
             void openRecording(
               screen.screenX,
               screen.screenY,
@@ -772,8 +785,18 @@ export function Overlay() {
               image.naturalHeight,
               screen.pointWidth || image.naturalWidth,
               screen.pointHeight || image.naturalHeight,
+              resolved ? {
+                windowId: resolved.window.id,
+                windowTitle: resolved.window.title || undefined,
+                windowCropX: resolved.crop?.x,
+                windowCropY: resolved.crop?.y,
+                windowCropW: resolved.crop?.w,
+                windowCropH: resolved.crop?.h,
+              } : undefined,
             ).catch((reason: unknown) => {
               setError(reason instanceof Error ? reason.message : String(reason));
+            }).finally(() => {
+              recordingRef.current = false;
             });
           }}
           onAction={async (action, png, base, layers, pngBytes, baseBytes, recognized) => {

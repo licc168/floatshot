@@ -107,9 +107,9 @@ export function PreviewCard() {
         <button onClick={() => void editPreviewCard()}>{t("annotate")}</button>
         <button onClick={() => void pinPreviewCard()}>{t("pin")}</button>
         {info.savedPath ? (
-          <button onClick={() => void revealPath(info.savedPath!)}>{t("openFolder")}</button>
+          <button className="primary" onClick={() => void revealPath(info.savedPath!)}>{t("openFolder")}</button>
         ) : (
-          <button onClick={() => void handleSave()}>{t("save")}</button>
+          <button className="primary" onClick={() => void handleSave()}>{t("save")}</button>
         )}
       </div>
     </div>

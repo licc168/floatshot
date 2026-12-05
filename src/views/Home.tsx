@@ -15,6 +15,7 @@ import {
   startCapture,
 } from "../api";
 import { useI18n } from "../i18n";
+import { formatDisplayName, formatWhen } from "../lib/format";
 import { shortcutKeys } from "../lib/shortcut";
 import type { HistoryItem } from "../types";
 
@@ -69,8 +70,8 @@ export function Home() {
             </svg>
           </span>
           <div className="home-brand-text">
-            <strong>Shotlet</strong>
-            <h1 title={t("tagline")}>{t("tagline")}</h1>
+            <h1 className="home-app-name">FloatShot</h1>
+            <p className="home-tagline" title={t("tagline")}>{t("tagline")}</p>
           </div>
         </div>
         <div className="home-chrome">
@@ -170,7 +171,11 @@ export function Home() {
       </div>
       {message && (
         <div className="home-toast" role="status">
-          <span className="home-toast-dot" aria-hidden="true" />
+          <span className="home-toast-icon" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M3.5 8.2 6.6 11.2 12.6 4.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           <span className="home-toast-text">{message}</span>
           <button type="button" className="ghost home-toast-close" aria-label={t("cancel")} onClick={() => setMessage("")}>×</button>
         </div>
@@ -187,7 +192,25 @@ export function Home() {
             </button>
           )}
         </div>
-        {loaded && items.length === 0 ? <p className="muted empty-note">{t("empty")}</p> : (
+        {!loaded ? (
+          <div className="thumbs" aria-hidden="true">
+            {[0, 1, 2, 3].map((slot) => (
+              <div key={slot} className="thumb-skeleton">
+                <div className="thumb-skeleton-media" />
+                <div className="thumb-skeleton-line" />
+              </div>
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="empty-note">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M7 3H5a2 2 0 0 0-2 2v2M17 3h2a2 2 0 0 1 2 2v2M7 21H5a2 2 0 0 1-2-2v-2M17 21h2a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <rect x="7" y="7" width="10" height="10" rx="2" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+            <strong>{t("empty")}</strong>
+            <span>{t("emptyHint")}</span>
+          </div>
+        ) : (
           <div className="thumbs">
             {items.map((item) => {
               const title = formatDisplayName(item, t("capture"));
@@ -246,24 +269,4 @@ export function Home() {
       <footer>{t("tray")}</footer>
     </main>
   );
-}
-
-function formatDisplayName(item: HistoryItem, fallback: string): string {
-  const trimmed = item.name.trim();
-  if (/^(截图|Capture)\s+\d{10,}(?:-\d+)?$/i.test(trimmed)) {
-    return item.width > 0 && item.height > 0 ? `${item.width} × ${item.height}` : fallback;
-  }
-  return trimmed || fallback;
-}
-
-function formatWhen(ms: number): string {
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  const sameDay = date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate();
-  return sameDay ? time : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 }

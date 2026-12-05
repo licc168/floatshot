@@ -12,9 +12,11 @@
     "settings",
     "editor",
     "recorder",
+    "recorder-*",
     "scroll-frame",
     "scroll-hud",
-    "record-border"
+    "record-border",
+    "record-border-*"
   ],
   "permissions": [
     "core:default",

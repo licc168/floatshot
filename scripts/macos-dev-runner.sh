@@ -21,9 +21,9 @@ VERSION="$(node -e '
   const fs = require("fs");
   try {
     const conf = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    process.stdout.write(conf.version || "0.1.3");
+    process.stdout.write(conf.version || "0.1.0");
   } catch {
-    process.stdout.write("0.1.3");
+    process.stdout.write("0.1.0");
   }
 ' "$REPO_ROOT/src-tauri/tauri.conf.json")"
 
@@ -45,7 +45,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <key>CFBundleName</key>
   <string>Shotlet</string>
   <key>CFBundleDisplayName</key>
-  <string>Shotlet</string>
+  <string>FloatShot</string>
   <key>CFBundleExecutable</key>
   <string>shotlet</string>
   <key>CFBundleIconFile</key>
@@ -61,11 +61,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Shotlet 需要录屏权限来截取屏幕内容。</string>
+  <string>FloatShot 需要录屏权限来截取屏幕内容。</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Shotlet 需要麦克风权限来录制您的声音。</string>
+  <string>FloatShot 需要麦克风权限来录制您的声音。</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Shotlet 需要系统录音权限来录制播放中的声音。</string>
+  <string>FloatShot 需要系统录音权限来录制播放中的声音。</string>
 </dict>
 </plist>
 EOF

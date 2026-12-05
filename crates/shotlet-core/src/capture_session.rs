@@ -5,7 +5,11 @@ use crate::capture;
 use crate::state::{AppState, LastRegion};
 use crate::util::err;
 
-pub use crate::capture::{FreezeShot, FrozenCapture, LaterMonitor, PresetRect, ScreenImage};
+pub use crate::capture::{FreezeShot, FrozenCapture, LaterMonitor, PresetRect, ScreenImage, WindowInfo};
+
+pub fn list_open_windows() -> Vec<WindowInfo> {
+    capture::list_open_windows()
+}
 
 pub struct StagedCapture {
     pub frozen: FrozenCapture,

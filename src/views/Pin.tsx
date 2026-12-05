@@ -1,9 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { closeAllPins, copyPin, editPin, fetchPixels, isTauri, loadImage, onEvent, onLiveBufferFrame, paintPixels, pickSavePath, pinLiveInfo, pinLiveSetAllWorkspaces, pinLiveSetFps, pinLiveSetPaused, pinLiveSetTopmost, pinPath, pinReady, pinResizeBegin, pinResizeEnd, pinResizeStep, pinStandby, pinZoom, quickSavePng, savePin, tracePage, type PinResizeDir } from "../api";
+import { closeAllPins, copyPin, editPin, fetchPixels, isTauri, listOpenWindows, loadImage, onEvent, onLiveBufferFrame, paintPixels, pickSavePath, pinLiveInfo, pinLiveSetAllWorkspaces, pinLiveSetFps, pinLiveSetPaused, pinLiveSetTopmost, pinLiveSetWindow, pinPath, pinReady, pinResizeBegin, pinResizeEnd, pinResizeStep, pinStandby, pinZoom, quickSavePng, savePin, tracePage, type PinResizeDir } from "../api";
 import { useI18n } from "../i18n";
 import { formatFilename } from "../lib/filename";
 import {
+  LIVE_PIN_BAR_PX,
   PIN_MAX_OPACITY,
   PIN_MIN_OPACITY,
   PIN_OPACITY_STEP,
@@ -13,11 +14,11 @@ import {
   pinGlowCssPx,
   type ClickStamp,
 } from "../lib/pin";
-import type { LivePinInfo } from "../types";
+import type { LivePinInfo, WindowInfo } from "../types";
 
 type PinAssign = { id: string; width: number; height: number };
 type LiveFrameNotice = { id: string; seq: number; width: number; height: number };
-const LIVE_FPS_OPTIONS = [1, 5, 15, 30, 60] as const;
+const LIVE_FPS_OPTIONS = [1, 5, 10, 15, 30, 60] as const;
 const RESIZE_DIRS: PinResizeDir[] = ["n", "s", "e", "w", "nw", "ne", "sw", "se"];
 
 export function Pin() {
@@ -30,6 +31,7 @@ export function Pin() {
   const [painted, setPainted] = useState(false);
   const [liveMode] = useState(() => new URLSearchParams(location.search).get("live") === "1");
   const [liveInfo, setLiveInfo] = useState<LivePinInfo | null>(null);
+  const [openWindows, setOpenWindows] = useState<WindowInfo[]>([]);
   const [opacity, setOpacity] = useState(1);
   const [menu, setMenu] = useState(false);
   const [glow, setGlow] = useState(() => pinGlowCssPx(window.devicePixelRatio));
@@ -82,14 +84,24 @@ export function Pin() {
           setPainted(true);
           return;
         }
-        const pixels = await fetchPixels("pin_pixels", { id }, width, height, "pin");
+        let drawW = width;
+        let drawH = height;
+        let pixels = await fetchPixels("pin_pixels", { id }, drawW, drawH, "pin");
+        if (!pixels && liveMode) {
+          const info = await pinLiveInfo(id).catch(() => null);
+          if (info && info.width > 0 && info.height > 0) {
+            drawW = info.width;
+            drawH = info.height;
+            pixels = await fetchPixels("pin_pixels", { id }, drawW, drawH, "pin");
+          }
+        }
         if (cancel) return;
-        if (!pixels || !paintPixels(canvas, pixels, width, height, false)) {
+        if (!pixels || !paintPixels(canvas, pixels, drawW, drawH, false)) {
           setFailed(tRef.current("empty"));
           return;
         }
         ctxRef.current = canvas.getContext("2d", { alpha: true });
-        sizeRef.current = { w: width, h: height };
+        sizeRef.current = { w: drawW, h: drawH };
         tracePage("pin: pixels painted");
         setPainted(true);
         void revealPin(revealedRef);
@@ -137,10 +149,17 @@ export function Pin() {
       if (!ctxRef.current) return;
       ctxRef.current.putImageData(new ImageData(pixels, width, height), 0, 0);
       sizeRef.current = { w: width, h: height };
+      setFailed("");
+      setPainted(true);
+      void revealPin(revealedRef);
     };
 
     void pinLiveInfo(id).then((info) => {
       if (!cancel && info) setLiveInfo(info);
+    }).catch(() => undefined);
+
+    void listOpenWindows().then((list) => {
+      if (!cancel) setOpenWindows(list);
     }).catch(() => undefined);
 
     const stopBuffer = onLiveBufferFrame(id, (frame) => {
@@ -277,18 +296,20 @@ export function Pin() {
 
   function onPointerDown(event: React.PointerEvent) {
     if (!painted) return;
-    const onMenu = (event.target as HTMLElement).closest("button, select, input, .pin-menu, .pin-live-bar, .pin-resize");
-    if (menu && !onMenu) setMenu(false);
+    const target = event.target as HTMLElement;
+    const onMenu = target.closest("button, select, input, label, .pin-menu, .pin-resize");
+    if (menu && !onMenu && !target.closest(".pin-live-bar")) setMenu(false);
     if (event.button !== 0) return;
     if (onMenu) return;
+    const onBar = Boolean(target.closest(".pin-live-bar"));
     const stamp = { time: Date.now(), x: event.clientX, y: event.clientY };
-    if (event.detail >= 2 || isDoubleClick(lastClickRef.current, stamp)) {
+    if (!onBar && (event.detail >= 2 || isDoubleClick(lastClickRef.current, stamp))) {
       lastClickRef.current = null;
       event.preventDefault();
       void closePin();
       return;
     }
-    lastClickRef.current = stamp;
+    if (!onBar) lastClickRef.current = stamp;
     if (!isTauri()) return;
     event.preventDefault();
     // Must start in this pointerdown turn. Awaiting the import first lets Windows
@@ -358,17 +379,21 @@ export function Pin() {
       ref={pinRef}
       className={failed ? "pin empty failed" : liveMode ? "pin live" : "pin"}
       data-alert={liveAlert ? "1" : undefined}
-      style={{ opacity: liveMode ? 1 : opacity, "--pin-glow": `${glow}px` } as CSSProperties}
+      style={{
+        opacity: liveMode ? 1 : opacity,
+        "--pin-glow": `${glow}px`,
+        "--pin-top": `${liveMode ? glow + LIVE_PIN_BAR_PX : glow}px`,
+      } as CSSProperties}
       onPointerDown={onPointerDown}
       onDoubleClick={(event) => {
         if (!painted) return;
-        if ((event.target as HTMLElement).closest(".pin-resize, .pin-live-bar, .pin-menu, button, select, input")) return;
+        if ((event.target as HTMLElement).closest(".pin-resize, .pin-live-bar, .pin-menu, button, select, input, label")) return;
         void closePin();
       }}
       onContextMenu={(event) => {
         event.preventDefault();
         if (!painted) return;
-        const onMenu = (event.target as HTMLElement).closest("button, select, input, .pin-menu, .pin-live-bar, .pin-resize");
+        const onMenu = (event.target as HTMLElement).closest("button, select, input, label, .pin-menu, .pin-live-bar, .pin-resize");
         if (onMenu) return;
         setMenu((value) => !value);
       }}
@@ -387,17 +412,47 @@ export function Pin() {
         />
       ))}
       {liveMode && painted && (
-        <div className="pin-live-bar">
+        <div
+          className="pin-live-bar"
+          onPointerEnter={() => {
+            if (isTauri()) {
+              void listOpenWindows().then((list) => setOpenWindows(list)).catch(() => undefined);
+            }
+          }}
+        >
           <span className={`pin-live-badge status-${liveStatus}`} title={liveInfo?.title || undefined}>
             <i className="pin-live-dot" />
             {liveStatusLabel}
           </span>
           <div className="pin-live-actions">
+            {openWindows.length > 0 && (
+              <select
+                className="pin-win-select"
+                title={t("switchWindow")}
+                value=""
+                onChange={(event) => {
+                  const chosen = openWindows.find((win) => String(win.id ?? "") === event.target.value);
+                  event.currentTarget.blur();
+                  if (!chosen || !chosen.id) return;
+                  void pinLiveSetWindow(chosen.id, chosen.title).then((info) => {
+                    if (info) setLiveInfo(info);
+                  });
+                }}
+              >
+                <option value="">{t("switchWindow")}</option>
+                {openWindows.map((win) => (
+                  <option key={win.id} value={String(win.id)}>
+                    {win.title}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className={liveInfo?.paused ? "on" : undefined}
               title={liveInfo?.paused ? t("liveResume") : t("livePause")}
-              onClick={() => {
+              onClick={(event) => {
+                event.currentTarget.blur();
                 void pinLiveSetPaused(!(liveInfo?.paused ?? false)).then((info) => {
                   if (info) setLiveInfo(info);
                 });
@@ -410,6 +465,7 @@ export function Pin() {
               value={liveInfo?.fps ?? 15}
               onChange={(event) => {
                 const fps = Number(event.target.value);
+                event.currentTarget.blur();
                 void pinLiveSetFps(fps).then((info) => {
                   if (info) setLiveInfo(info);
                 });
@@ -423,7 +479,8 @@ export function Pin() {
               type="button"
               className={liveInfo?.topmost ?? true ? "on" : undefined}
               title={t("liveTopmost")}
-              onClick={() => {
+              onClick={(event) => {
+                event.currentTarget.blur();
                 void pinLiveSetTopmost(!(liveInfo?.topmost ?? true)).then((info) => {
                   if (info) setLiveInfo(info);
                 });
@@ -435,7 +492,8 @@ export function Pin() {
               type="button"
               className={liveInfo?.allWorkspaces ?? true ? "on" : undefined}
               title={t("liveAllSpaces")}
-              onClick={() => {
+              onClick={(event) => {
+                event.currentTarget.blur();
                 void pinLiveSetAllWorkspaces(!(liveInfo?.allWorkspaces ?? true)).then((info) => {
                   if (info) setLiveInfo(info);
                 });
@@ -454,8 +512,18 @@ export function Pin() {
                 onChange={(event) => setOpacity(Number(event.target.value))}
               />
             </label>
-            <button type="button" className="close" title={t("cancel")} onClick={() => void closePin()}>×</button>
           </div>
+          <button
+            type="button"
+            className="close"
+            title={t("cancel")}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              void closePin();
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
       {menu && (

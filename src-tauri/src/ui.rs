@@ -392,7 +392,7 @@ fn prepare_overlay_slot(app: &AppHandle, slot: usize) -> Result<(), String> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, label, view_url(&format!("view=overlay&slot={slot}")))
-        .title("Shotlet")
+        .title("FloatShot")
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -640,6 +640,7 @@ unsafe extern "C" {
     ) -> i32;
     fn shotlet_cancel_overlay(window: *mut std::ffi::c_void);
     fn shotlet_overlay_onscreen(window: *mut std::ffi::c_void) -> i32;
+    fn shotlet_pin_set_all_spaces(window: *mut std::ffi::c_void, enabled: i32);
     fn shotlet_remember_foreground();
     fn shotlet_restore_foreground();
 }
@@ -1157,7 +1158,7 @@ fn show_history(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let window = WebviewWindowBuilder::new(app, "history", view_url("view=history"))
-        .title("Shotlet 历史")
+        .title("FloatShot 历史")
         .inner_size(980.0, 680.0)
         .min_inner_size(720.0, 480.0)
         .center()
@@ -1180,7 +1181,7 @@ fn show_settings(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let window = WebviewWindowBuilder::new(app, "settings", view_url("view=settings"))
-        .title("Shotlet 设置")
+        .title("FloatShot 设置")
         .decorations(false)
         .shadow(true)
         .inner_size(size.width, size.height)
@@ -1200,7 +1201,7 @@ pub fn open_editor(app: &AppHandle) -> Result<(), String> {
             let _ = window.close();
         }
         if let Ok(window) = WebviewWindowBuilder::new(app, "editor", view_url("view=editor"))
-            .title("Shotlet 编辑")
+            .title("FloatShot 编辑")
             .inner_size(1100.0, 760.0)
             .min_inner_size(760.0, 520.0)
             .center()
@@ -1213,6 +1214,9 @@ pub fn open_editor(app: &AppHandle) -> Result<(), String> {
 
 /// Physical pixels of transparent margin around a pin. Must match `PIN_GLOW` in src/lib/pin.ts.
 const PIN_GLOW: i32 = 22;
+/// CSS pixels reserved above a Live Pin for `.pin-live-bar` (30px bar + 6px gap).
+/// Must match `LIVE_PIN_BAR_PX` in `src/lib/pin.ts`.
+const LIVE_PIN_BAR_CSS_PX: i32 = 36;
 /// Safety reveal if the page never reports that the picture is painted.
 const PIN_REVEAL_FALLBACK: Duration = Duration::from_secs(8);
 const PIN_REVEAL_WAIT: Duration = Duration::from_secs(3);
@@ -1271,12 +1275,28 @@ pub fn present_pin(app: &AppHandle, label: &str) {
 }
 
 fn pin_frame(x: i32, y: i32, width: u32, height: u32) -> PinFrame {
+    pin_frame_with_top(x, y, width, height, 0)
+}
+
+fn pin_frame_with_top(x: i32, y: i32, width: u32, height: u32, top_extra: i32) -> PinFrame {
     PinFrame {
         x: x - PIN_GLOW,
-        y: y - PIN_GLOW,
+        y: y - PIN_GLOW - top_extra,
         width: width.max(1) as i32 + PIN_GLOW * 2,
-        height: height.max(1) as i32 + PIN_GLOW * 2,
+        height: height.max(1) as i32 + PIN_GLOW * 2 + top_extra,
     }
+}
+
+fn pin_top_extra(window: &WebviewWindow, label: &str) -> i32 {
+    if !pin_session::is_live(window.state::<AppState>().inner(), label) {
+        return 0;
+    }
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0);
+    ((LIVE_PIN_BAR_CSS_PX as f64) * scale).round() as i32
 }
 
 fn place_pin_window(app: &AppHandle, window: &WebviewWindow, label: &str, frame: PinFrame) {
@@ -1328,7 +1348,12 @@ fn exclude_from_capture(window: &WebviewWindow) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn exclude_from_capture(window: &WebviewWindow) {
+    let _ = window.set_content_protected(true);
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn exclude_from_capture(_window: &WebviewWindow) {}
 
 pub fn set_pin_topmost(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
@@ -1356,7 +1381,14 @@ pub fn set_pin_topmost(window: &WebviewWindow, topmost: bool) -> Result<(), Stri
 }
 
 pub fn set_pin_all_workspaces(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
-    window.set_visible_on_all_workspaces(enabled).map_err(err)
+    let result = window.set_visible_on_all_workspaces(enabled).map_err(err);
+    #[cfg(target_os = "macos")]
+    if result.is_ok() {
+        if let Ok(raw) = window.ns_window() {
+            unsafe { shotlet_pin_set_all_spaces(raw, i32::from(enabled)) };
+        }
+    }
+    result
 }
 
 pub fn zoom_pin(window: &WebviewWindow, scale: f64) {
@@ -1370,9 +1402,10 @@ pub fn zoom_pin(window: &WebviewWindow, scale: f64) {
     let Ok(size) = window.outer_size() else {
         return;
     };
+    let top_extra = pin_top_extra(window, &label);
     let center_x = pos.x.saturating_add(size.width as i32 / 2);
-    let center_y = pos.y.saturating_add(size.height as i32 / 2);
-    let frame = pin_session::zoomed_frame(content_w, content_h, scale, center_x, center_y, PIN_GLOW);
+    let center_y = pos.y.saturating_add((size.height as i32).saturating_add(top_extra) / 2);
+    let frame = pin_session::zoomed_frame_with_top(content_w, content_h, scale, center_x, center_y, PIN_GLOW, top_extra);
     place_pin_window(window.app_handle(), window, &label, frame);
 }
 
@@ -1398,7 +1431,8 @@ pub fn begin_pin_resize(window: &WebviewWindow, dir: &str) -> Result<bool, Strin
 pub fn step_pin_resize(window: &WebviewWindow) -> Option<f64> {
     let cursor = capture::cursor_point()?;
     let label = window.label().to_string();
-    let (frame, scale) = pin_session::step_resize(window.state::<AppState>().inner(), &label, cursor, PIN_GLOW)?;
+    let top_extra = pin_top_extra(window, &label);
+    let (frame, scale) = pin_session::step_resize_with_top(window.state::<AppState>().inner(), &label, cursor, PIN_GLOW, top_extra)?;
     place_pin_window(window.app_handle(), window, &label, frame);
     Some(scale)
 }
@@ -1602,36 +1636,18 @@ struct LiveFrameNotice {
     height: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn open_live_pin(
+fn spawn_live_pin_stream(
     app: &AppHandle,
-    initial_image: pin_session::PinImage,
+    label: &str,
+    id: &str,
     target: pin_session::LiveTarget,
-    title: String,
-    x: i32,
-    y: i32,
-    window_w: u32,
-    window_h: u32,
     fps: u32,
-) -> Result<PinWait, String> {
-    let window_w = window_w.max(1);
-    let window_h = window_h.max(1);
-    let pixels_w = initial_image.width().max(1);
-    let pixels_h = initial_image.height().max(1);
-    let id = new_id();
-    let label = format!("pin-{id}");
-    let kind = match &target {
-        pin_session::LiveTarget::Window { .. } => "window".to_string(),
-        pin_session::LiveTarget::Region { .. } => "region".to_string(),
-    };
-
-    remember_pin(app, &label, Some(initial_image), None, x, y, window_w, window_h)?;
-
+) -> Result<pin_session::LiveStream, String> {
     let stream_app = app.clone();
-    let stream_label = label.clone();
-    let stream_id = id.clone();
+    let stream_label = label.to_string();
+    let stream_id = id.to_string();
     let posting = std::sync::Arc::new(AtomicBool::new(false));
-    let stream = match pin_session::start_live(
+    pin_session::start_live(
         target,
         fps,
         std::sync::Arc::new(move |event| {
@@ -1666,7 +1682,74 @@ pub fn open_live_pin(
                 }
             }
         }),
-    ) {
+    )
+}
+
+pub fn switch_live_pin_window(
+    window: &WebviewWindow,
+    window_id: u64,
+    title: String,
+) -> Result<Option<pin_session::LivePinInfo>, String> {
+    if window_id == 0 {
+        return Err("无效的目标窗口".into());
+    }
+    let app = window.app_handle();
+    let label = window.label();
+    let id = label.strip_prefix("pin-").unwrap_or(label);
+    let state = app.state::<AppState>();
+    let existing = pin_session::live_info(state.inner(), label);
+    let fps = existing.as_ref().map(|info| info.fps).unwrap_or(15);
+    let topmost = existing.as_ref().is_none_or(|info| info.topmost);
+    let all_workspaces = existing.as_ref().is_none_or(|info| info.all_workspaces);
+    let stream = spawn_live_pin_stream(
+        app,
+        label,
+        id,
+        pin_session::LiveTarget::Window { id: window_id, crop: None },
+        fps,
+    )?;
+    pin_session::attach_live(
+        state.inner(),
+        label,
+        "window".to_string(),
+        title,
+        stream,
+        topmost,
+        all_workspaces,
+    );
+    let info = pin_session::live_info(state.inner(), label);
+    if let Some(ref payload) = info {
+        let _ = app.emit_to(label, "pin-live-state", payload);
+    }
+    Ok(info)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn open_live_pin(
+    app: &AppHandle,
+    initial_image: pin_session::PinImage,
+    target: pin_session::LiveTarget,
+    title: String,
+    x: i32,
+    y: i32,
+    window_w: u32,
+    window_h: u32,
+    fps: u32,
+) -> Result<PinWait, String> {
+    let window_w = window_w.max(1);
+    let window_h = window_h.max(1);
+    let pixels_w = initial_image.width().max(1);
+    let pixels_h = initial_image.height().max(1);
+    let id = new_id();
+    let label = format!("pin-{id}");
+    let kind = match &target {
+        pin_session::LiveTarget::Window { .. } => "window".to_string(),
+        pin_session::LiveTarget::Region { .. } => "region".to_string(),
+    };
+
+    remember_pin(app, &label, Some(initial_image), None, x, y, window_w, window_h)?;
+
+    let stream = match spawn_live_pin_stream(app, &label, &id, target, fps) {
         Ok(stream) => stream,
         Err(error) => {
             pin_session::forget(app.state::<AppState>().inner(), &label);
@@ -1685,12 +1768,12 @@ pub fn open_live_pin(
     );
 
     let wait = arm_pin_wait(app, &label, &id);
-    let frame = pin_frame(x, y, window_w, window_h);
+    let initial_frame = pin_frame_with_top(x, y, window_w, window_h, LIVE_PIN_BAR_CSS_PX);
     let query = format!("view=pin&id={id}&w={pixels_w}&h={pixels_h}&live=1");
     crate::util::trace("pin: live window begin");
     on_main(app, move |app| {
         let window = WebviewWindowBuilder::new(app, &label, view_url(&query))
-            .title("Shotlet Live Pin")
+            .title("FloatShot Live Pin")
             .decorations(false)
             .always_on_top(true)
             .visible_on_all_workspaces(true)
@@ -1700,7 +1783,7 @@ pub fn open_live_pin(
             .skip_taskbar(true)
             .focused(false)
             .visible(false)
-            .inner_size(frame.width.max(1) as f64, frame.height.max(1) as f64)
+            .inner_size(initial_frame.width.max(1) as f64, initial_frame.height.max(1) as f64)
             .min_inner_size(1.0, 1.0)
             .background_color(tauri::utils::config::Color(0, 0, 0, 0))
             .initialization_script(
@@ -1716,6 +1799,19 @@ pub fn open_live_pin(
             }
         };
         exclude_from_capture(&window);
+        #[cfg(target_os = "macos")]
+        if let Ok(raw) = window.ns_window() {
+            unsafe { shotlet_pin_set_all_spaces(raw, 1) };
+        }
+        let _ = window.set_position(PhysicalPosition::new(x - PIN_GLOW, y - PIN_GLOW));
+        let top_extra = pin_top_extra(&window, &label);
+        let mut frame = pin_frame_with_top(x, y, window_w, window_h, top_extra);
+        if let Ok(Some(mon)) = window.current_monitor() {
+            let min_bar_y = mon.position().y.saturating_add(4);
+            if frame.y.saturating_add(PIN_GLOW) < min_bar_y {
+                frame.y = min_bar_y.saturating_sub(PIN_GLOW);
+            }
+        }
         place_pin_window(app, &window, &label, frame);
         cloak_pin(&window);
         crate::util::trace("pin: live window cloaked");
@@ -1763,7 +1859,7 @@ fn open_fresh_pin(
     eprintln!("pin: open {label} at {x},{y} size {window_w}x{window_h} frame {},{} {}x{}", frame.x, frame.y, frame.width, frame.height);
     on_main(app, move |app| {
         let window = WebviewWindowBuilder::new(app, &label, view_url(&query))
-            .title("Shotlet Pin")
+            .title("FloatShot Pin")
             .decorations(false)
             .always_on_top(true)
             .resizable(true)
@@ -1805,7 +1901,7 @@ pub fn replenish_pin(app: &AppHandle) {
         }
         let label = format!("pin-{}", new_id());
         let window = WebviewWindowBuilder::new(app, &label, view_url("view=pin"))
-            .title("Shotlet Pin")
+            .title("FloatShot Pin")
             .decorations(false)
             .always_on_top(true)
             .resizable(true)
@@ -1956,10 +2052,26 @@ fn uncloak_pin(window: &WebviewWindow) {
 
 const RECORDER_W: f64 = 368.0;
 const RECORDER_H: f64 = 224.0;
+const RECORDER_WIN_H: f64 = 262.0;
 
-fn recorder_origin(x: i32, y: i32, height: u32) -> (i32, i32) {
+fn recorder_label(id: &str) -> String {
+    if id.is_empty() {
+        "recorder".to_string()
+    } else {
+        format!("recorder-{id}")
+    }
+}
+
+fn record_border_label(id: &str) -> String {
+    if id.is_empty() {
+        RECORD_BORDER.to_string()
+    } else {
+        format!("{RECORD_BORDER}-{id}")
+    }
+}
+
+fn recorder_origin(x: i32, y: i32, height: u32, bar_h: i32, cascade: usize) -> (i32, i32) {
     let bar_w = RECORDER_W as i32;
-    let bar_h = RECORDER_H as i32;
     let mut bar_x = x;
     let mut bar_y = y.saturating_add(height as i32).saturating_add(16);
     let rects = capture::monitor_rects();
@@ -1977,6 +2089,15 @@ fn recorder_origin(x: i32, y: i32, height: u32) -> (i32, i32) {
         }
         if bar_y < monitor.y + 8 {
             bar_y = monitor.y + 8;
+        }
+        if cascade > 0 {
+            let offset = (cascade as i32).saturating_mul(64);
+            let shifted = bar_y.saturating_add(offset);
+            if shifted + bar_h <= bottom - 8 {
+                bar_y = shifted;
+            } else {
+                bar_y = (bar_y - offset).max(monitor.y + 8);
+            }
         }
     }
     (bar_x, bar_y)
@@ -2004,24 +2125,35 @@ fn set_desktop_size(window: &WebviewWindow, width: u32, height: u32) -> Result<(
     }
 }
 
-fn place_recorder_window(window: &WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+fn place_recorder_window(window: &WebviewWindow, x: i32, y: i32, bar_h: f64) -> Result<(), String> {
     set_desktop_pos(window, x, y)?;
-    window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H + 1.0)).map_err(err)?;
+    window.set_size(LogicalSize::new(RECORDER_W, bar_h + 1.0)).map_err(err)?;
     window.show().map_err(err)?;
-    window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H)).map_err(err)?;
+    window.set_size(LogicalSize::new(RECORDER_W, bar_h)).map_err(err)?;
     let _ = window.set_always_on_top(true);
+    #[cfg(target_os = "macos")]
+    if let Ok(raw) = window.ns_window() {
+        unsafe { shotlet_pin_set_all_spaces(raw, 1) };
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = window.set_focus();
     Ok(())
 }
 
-fn present_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), String> {
-    let (bar_x, bar_y) = recorder_origin(x, y, height);
-    if let Some(window) = app.get_webview_window("recorder") {
-        return place_recorder_window(&window, bar_x, bar_y);
+fn present_recorder(app: &AppHandle, id: &str, x: i32, y: i32, height: u32, has_window: bool, cascade: usize) -> Result<(), String> {
+    let bar_h = if has_window { RECORDER_WIN_H } else { RECORDER_H };
+    let (bar_x, bar_y) = recorder_origin(x, y, height, bar_h as i32, cascade);
+    let label = recorder_label(id);
+    if let Some(window) = app.get_webview_window(&label) {
+        return place_recorder_window(&window, bar_x, bar_y, bar_h);
     }
-    let window = WebviewWindowBuilder::new(app, "recorder", view_url("view=recorder"))
-        .title("Shotlet 录制")
+    let query = if id.is_empty() {
+        "view=recorder".to_string()
+    } else {
+        format!("view=recorder&id={id}")
+    };
+    let window = WebviewWindowBuilder::new(app, &label, view_url(&query))
+        .title("FloatShot 录制")
         .decorations(false)
         .shadow(false)
         .transparent(true)
@@ -2031,17 +2163,17 @@ fn present_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), 
         .resizable(false)
         .skip_taskbar(true)
         .visible(false)
-        .inner_size(RECORDER_W, RECORDER_H)
+        .inner_size(RECORDER_W, bar_h)
         .min_inner_size(260.0, 48.0)
         .background_color(tauri::utils::config::Color(0, 0, 0, 0))
         .initialization_script(
             "window.__SHOTLET_VIEW__='recorder';document.documentElement.style.background='transparent';document.addEventListener('DOMContentLoaded',function(){document.body.style.margin='0';document.body.style.background='transparent';document.body.style.color='#fff';});",
         )
-        .on_page_load(|window, payload| {
+        .on_page_load(move |window, payload| {
             if !matches!(payload.event(), PageLoadEvent::Finished) {
                 return;
             }
-            let _ = window.set_size(LogicalSize::new(RECORDER_W, RECORDER_H));
+            let _ = window.set_size(LogicalSize::new(RECORDER_W, bar_h));
             let _ = window.show();
             let _ = window.set_always_on_top(true);
             #[cfg(not(target_os = "macos"))]
@@ -2049,15 +2181,18 @@ fn present_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), 
         })
         .build()
         .map_err(err)?;
-    place_recorder_window(&window, bar_x, bar_y)
+    exclude_from_capture(&window);
+    place_recorder_window(&window, bar_x, bar_y, bar_h)
 }
 
-pub fn open_recorder(app: &AppHandle, x: i32, y: i32, height: u32) -> Result<(), String> {
-    on_main_wait(app, move |app| present_recorder(app, x, y, height))?
+pub fn open_recorder(app: &AppHandle, id: &str, x: i32, y: i32, height: u32, has_window: bool, cascade: usize) -> Result<(), String> {
+    let id = id.to_string();
+    on_main_wait(app, move |app| present_recorder(app, &id, x, y, height, has_window, cascade))?
 }
 
-pub fn close_recorder(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("recorder") {
+pub fn close_recorder(app: &AppHandle, id: &str) {
+    let label = recorder_label(id);
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
     }
 }
@@ -2165,7 +2300,7 @@ pub fn show_preview_card(app: &AppHandle) {
         let window = match app.get_webview_window("preview") {
             Some(window) => window,
             None => match WebviewWindowBuilder::new(app, "preview", view_url("view=preview"))
-                .title("Shotlet Preview")
+                .title("FloatShot Preview")
                 .decorations(false)
                 .always_on_top(true)
                 .resizable(false)
@@ -2340,14 +2475,15 @@ pub fn open_scroll_chrome(
     open_scroll_hud(app, sel_x, sel_y, sel_w, sel_h, screen_x, screen_y, screen_w, screen_h)
 }
 
-pub fn close_record_border(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(RECORD_BORDER) {
+pub fn close_record_border(app: &AppHandle, id: &str) {
+    let label = record_border_label(id);
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.destroy();
     }
 }
 
-pub fn open_record_border(app: &AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
-    close_record_border(app);
+pub fn open_record_border(app: &AppHandle, id: &str, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    close_record_border(app, id);
     let rects = capture::monitor_rects();
     let Some(monitor) = capture::monitor_at_point(&rects, x.saturating_add(8), y.saturating_add(8)) else {
         return Ok(());
@@ -2355,7 +2491,8 @@ pub fn open_record_border(app: &AppHandle, x: i32, y: i32, width: u32, height: u
     let Some(place) = frame_place(x, y, width, height, monitor.x, monitor.y, monitor.width, monitor.height, FRAME_PAD) else {
         return Ok(());
     };
-    open_ring(app, RECORD_BORDER, "view=scroll&role=record", place)
+    let label = record_border_label(id);
+    open_ring(app, &label, "view=scroll&role=record", place)
 }
 
 fn open_scroll_frame(app: &AppHandle, place: FramePlace) -> Result<(), String> {
@@ -2364,7 +2501,7 @@ fn open_scroll_frame(app: &AppHandle, place: FramePlace) -> Result<(), String> {
 
 fn open_ring(app: &AppHandle, label: &str, query: &str, place: FramePlace) -> Result<(), String> {
     let window = WebviewWindowBuilder::new(app, label, view_url(query))
-        .title("Shotlet")
+        .title("FloatShot")
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -2412,7 +2549,7 @@ fn open_scroll_hud(
     screen_h: u32,
 ) -> Result<(), String> {
     let window = WebviewWindowBuilder::new(app, SCROLL_HUD, view_url("view=scroll&role=hud"))
-        .title("Shotlet")
+        .title("FloatShot")
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -2507,7 +2644,7 @@ pub fn install_tray(app: &AppHandle) -> Result<(), String> {
     TrayIconBuilder::with_id("tray")
         .icon(icon)
         .menu(&menu)
-        .tooltip("Shotlet")
+        .tooltip("FloatShot")
         .on_menu_event(|app, event| dispatch_menu(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
             if let tauri::tray::TrayIconEvent::Click {

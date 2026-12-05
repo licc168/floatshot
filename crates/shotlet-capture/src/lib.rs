@@ -20,6 +20,10 @@ pub struct MonitorRect {
     pub height: u32,
 }
 
+pub fn list_open_windows() -> Vec<WindowInfo> {
+    windows_list::list_open_windows()
+}
+
 pub fn monitor_rects() -> Vec<MonitorRect> {
     let Ok(monitors) = Monitor::all() else {
         return Vec::new();
@@ -600,6 +604,23 @@ fn macos_cursor_point() -> Option<(i32, i32)> {
 
 #[cfg(target_os = "macos")]
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgSize {
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgRect {
+    origin: CgPoint,
+    size: CgSize,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct CgPoint {
     x: f64,
     y: f64,
@@ -608,16 +629,313 @@ struct CgPoint {
 #[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    static CGRectNull: CgRect;
     fn CGEventCreate(source: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CgPoint;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> *const std::ffi::c_void;
+    fn CGWindowListCreateImage(
+        screen_bounds: CgRect,
+        list_option: u32,
+        window_id: u32,
+        image_option: u32,
+    ) -> *const std::ffi::c_void;
+    fn CGImageGetWidth(image: *const std::ffi::c_void) -> usize;
+    fn CGImageGetHeight(image: *const std::ffi::c_void) -> usize;
+    fn CGImageGetBytesPerRow(image: *const std::ffi::c_void) -> usize;
+    fn CGImageGetBitsPerPixel(image: *const std::ffi::c_void) -> usize;
+    fn CGImageGetDataProvider(image: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CGDataProviderCopyData(provider: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CGRectMakeWithDictionaryRepresentation(dict: *const std::ffi::c_void, rect: *mut CgRect) -> bool;
 }
 
 #[cfg(target_os = "macos")]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
+    fn CFArrayGetCount(the_array: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetValueAtIndex(the_array: *const std::ffi::c_void, idx: isize) -> *const std::ffi::c_void;
+    fn CFDictionaryGetValue(the_dict: *const std::ffi::c_void, key: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CFNumberGetValue(number: *const std::ffi::c_void, the_type: isize, value_ptr: *mut std::ffi::c_void) -> bool;
+    fn CFBooleanGetValue(boolean: *const std::ffi::c_void) -> bool;
+    fn CFDataGetLength(the_data: *const std::ffi::c_void) -> isize;
+    fn CFDataGetBytePtr(the_data: *const std::ffi::c_void) -> *const u8;
+    fn CFStringCreateWithBytes(
+        alloc: *const std::ffi::c_void,
+        bytes: *const u8,
+        num_bytes: isize,
+        encoding: u32,
+        is_external_representation: bool,
+    ) -> *const std::ffi::c_void;
+}
+
+/// Probe a window's existence and visibility by ID.
+/// Returns `None` when closed, `Some((false, ..))` when minimized/off-screen, and `Some((true, x, y, w, h))` when on-screen.
+pub(crate) fn probe_window_status(id: u64) -> Option<(bool, i32, i32, u32, u32)> {
+    if id == 0 {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        probe_window_status_macos(id)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let windows = xcap::Window::all().ok()?;
+        let win = windows.into_iter().find(|w| w.id().ok().map(|v| v as u64) == Some(id))?;
+        let minimized = win.is_minimized().unwrap_or(false);
+        let x = win.x().unwrap_or(0);
+        let y = win.y().unwrap_or(0);
+        let width = win.width().unwrap_or(0);
+        let height = win.height().unwrap_or(0);
+        Some((!minimized, x, y, width, height))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn probe_window_status_macos(id: u64) -> Option<(bool, i32, i32, u32, u32)> {
+    const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_NUMBER_SINT64_TYPE: isize = 4;
+
+    struct CfPtr(*const std::ffi::c_void);
+    impl Drop for CfPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    let list_raw = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS, 0) };
+    if list_raw.is_null() {
+        return None;
+    }
+    let _list = CfPtr(list_raw);
+
+    let key_num = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowNumber".as_ptr(), 15, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    let key_onscreen = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowIsOnscreen".as_ptr(), 19, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    let key_bounds = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowBounds".as_ptr(), 15, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    if key_num.0.is_null() || key_onscreen.0.is_null() || key_bounds.0.is_null() {
+        return None;
+    }
+
+    let count = unsafe { CFArrayGetCount(list_raw) };
+    for index in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(list_raw, index) };
+        if dict.is_null() {
+            continue;
+        }
+        let num_ref = unsafe { CFDictionaryGetValue(dict, key_num.0) };
+        if num_ref.is_null() {
+            continue;
+        }
+        let mut win_num: i64 = 0;
+        if !unsafe { CFNumberGetValue(num_ref, K_CF_NUMBER_SINT64_TYPE, (&mut win_num as *mut i64).cast()) } {
+            continue;
+        }
+        if win_num <= 0 || win_num as u64 != id {
+            continue;
+        }
+        let onscreen_ref = unsafe { CFDictionaryGetValue(dict, key_onscreen.0) };
+        let on_screen = !onscreen_ref.is_null() && unsafe { CFBooleanGetValue(onscreen_ref) };
+        let mut rect = CgRect::default();
+        let bounds_ref = unsafe { CFDictionaryGetValue(dict, key_bounds.0) };
+        if !bounds_ref.is_null() {
+            let _ = unsafe { CGRectMakeWithDictionaryRepresentation(bounds_ref, &mut rect) };
+        }
+        return Some((
+            on_screen,
+            rect.origin.x.round() as i32,
+            rect.origin.y.round() as i32,
+            rect.size.width.max(0.0).round() as u32,
+            rect.size.height.max(0.0).round() as u32,
+        ));
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn capture_window_macos(id: u64) -> Option<RgbaImage> {
+    if id == 0 || id > u64::from(u32::MAX) {
+        return None;
+    }
+
+    struct CfPtr(*const std::ffi::c_void);
+    impl Drop for CfPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    const K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW: u32 = 1 << 3;
+    const K_CG_WINDOW_IMAGE_BOUNDS_IGNORE_FRAMING: u32 = 1 << 0;
+
+    let cg_image = CfPtr(unsafe {
+        CGWindowListCreateImage(
+            CGRectNull,
+            K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW,
+            id as u32,
+            K_CG_WINDOW_IMAGE_BOUNDS_IGNORE_FRAMING,
+        )
+    });
+    if cg_image.0.is_null() {
+        return None;
+    }
+
+    let width = unsafe { CGImageGetWidth(cg_image.0) };
+    let height = unsafe { CGImageGetHeight(cg_image.0) };
+    let bytes_per_row = unsafe { CGImageGetBytesPerRow(cg_image.0) };
+    let bits_per_pixel = unsafe { CGImageGetBitsPerPixel(cg_image.0) };
+    if width == 0 || height == 0 || bits_per_pixel != 32 || bytes_per_row < width.saturating_mul(4) {
+        return None;
+    }
+
+    let provider = unsafe { CGImageGetDataProvider(cg_image.0) };
+    if provider.is_null() {
+        return None;
+    }
+    let cf_data = CfPtr(unsafe { CGDataProviderCopyData(provider) });
+    if cf_data.0.is_null() {
+        return None;
+    }
+
+    let data_len = unsafe { CFDataGetLength(cf_data.0) };
+    let needed = height.saturating_mul(bytes_per_row);
+    if data_len <= 0 || (data_len as usize) < needed {
+        return None;
+    }
+
+    let src_ptr = unsafe { CFDataGetBytePtr(cf_data.0) };
+    if src_ptr.is_null() {
+        return None;
+    }
+    let src = unsafe { std::slice::from_raw_parts(src_ptr, data_len as usize) };
+    let row_bytes = width.saturating_mul(4);
+    let mut out = vec![0u8; row_bytes.saturating_mul(height)];
+    for row in 0..height {
+        let s_row = &src[row * bytes_per_row..row * bytes_per_row + row_bytes];
+        let d_row = &mut out[row * row_bytes..(row + 1) * row_bytes];
+        for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
+        }
+    }
+    RgbaImage::from_raw(width as u32, height as u32, out)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn window_cursor_offset_macos(id: u64, img_w: u32, img_h: u32) -> Option<(i32, i32)> {
+    if id == 0 || img_w == 0 || img_h == 0 {
+        return None;
+    }
+    let (cx, cy) = cursor_point()?;
+
+    const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
+    const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_NUMBER_SINT64_TYPE: isize = 4;
+    const K_CF_NUMBER_FLOAT64_TYPE: isize = 6;
+
+    struct CfPtr(*const std::ffi::c_void);
+    impl Drop for CfPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    let list_raw = unsafe {
+        CGWindowListCopyWindowInfo(
+            K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+            0,
+        )
+    };
+    if list_raw.is_null() {
+        return None;
+    }
+    let _list = CfPtr(list_raw);
+
+    let key_layer = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowLayer".as_ptr(), 14, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    let key_alpha = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowAlpha".as_ptr(), 14, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    let key_num = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowNumber".as_ptr(), 15, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    let key_bounds = CfPtr(unsafe {
+        CFStringCreateWithBytes(std::ptr::null(), b"kCGWindowBounds".as_ptr(), 15, K_CF_STRING_ENCODING_UTF8, false)
+    });
+    if [key_layer.0, key_alpha.0, key_num.0, key_bounds.0].iter().any(|p| p.is_null()) {
+        return None;
+    }
+
+    let count = unsafe { CFArrayGetCount(list_raw) };
+    for index in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(list_raw, index) };
+        if dict.is_null() {
+            continue;
+        }
+        let layer_ref = unsafe { CFDictionaryGetValue(dict, key_layer.0) };
+        if layer_ref.is_null() {
+            continue;
+        }
+        let mut layer: i64 = -1;
+        if !unsafe { CFNumberGetValue(layer_ref, K_CF_NUMBER_SINT64_TYPE, (&mut layer as *mut i64).cast()) } || layer != 0 {
+            continue;
+        }
+        let alpha_ref = unsafe { CFDictionaryGetValue(dict, key_alpha.0) };
+        if !alpha_ref.is_null() {
+            let mut alpha: f64 = 1.0;
+            if unsafe { CFNumberGetValue(alpha_ref, K_CF_NUMBER_FLOAT64_TYPE, (&mut alpha as *mut f64).cast()) } && alpha <= 0.05 {
+                continue;
+            }
+        }
+        let bounds_ref = unsafe { CFDictionaryGetValue(dict, key_bounds.0) };
+        if bounds_ref.is_null() {
+            continue;
+        }
+        let mut rect = CgRect::default();
+        if !unsafe { CGRectMakeWithDictionaryRepresentation(bounds_ref, &mut rect) } {
+            continue;
+        }
+        let bx = rect.origin.x.round() as i32;
+        let by = rect.origin.y.round() as i32;
+        let bw = rect.size.width.round() as i32;
+        let bh = rect.size.height.round() as i32;
+        if bw <= 0 || bh <= 0 || cx < bx || cy < by || cx >= bx + bw || cy >= by + bh {
+            continue;
+        }
+        let num_ref = unsafe { CFDictionaryGetValue(dict, key_num.0) };
+        if num_ref.is_null() {
+            return None;
+        }
+        let mut win_num: i64 = 0;
+        if !unsafe { CFNumberGetValue(num_ref, K_CF_NUMBER_SINT64_TYPE, (&mut win_num as *mut i64).cast()) } {
+            return None;
+        }
+        if win_num as u64 == id {
+            let rx = ((cx - bx) as f64 * img_w as f64 / bw as f64).round() as i32;
+            let ry = ((cy - by) as f64 * img_h as f64 / bh as f64).round() as i32;
+            return Some((rx, ry));
+        }
+        return None;
+    }
+    None
 }
 
 pub fn crop_frozen(image: &RgbaImage, x: i32, y: i32, width: u32, height: u32) -> Result<RgbaImage, String> {
@@ -804,6 +1122,11 @@ mod tests {
         assert_eq!(picked.x, 10);
         assert_eq!(picked.w, 40);
         assert!(top_window_at(&windows, 200, 200).is_none());
+    }
+
+    #[test]
+    fn probe_window_status_rejects_zero_id() {
+        assert!(super::probe_window_status(0).is_none());
     }
 }
 

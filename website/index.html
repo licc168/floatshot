@@ -1,0 +1,935 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FloatShot（浮影）— 实时浮窗、AI 图片原位翻译、离线 OCR 与全能截录工具</title>
+    <meta
+      name="description"
+      content="FloatShot（浮影）是轻量原生跨桌面效率工具：支持顶部独立栏实时浮窗、AI 图片英文原位译中文、本地离线 + AI 双引擎 OCR、窗口圆角投影美化、聚光灯与三模打码、自动滚动长截图、锁定窗口系统内录录屏及历史记录二次再编辑。"
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script>
+      (function () {
+        try {
+          var savedTheme = localStorage.getItem("floatshot-theme");
+          var sysLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+          document.documentElement.dataset.theme = savedTheme || (sysLight ? "light" : "dark");
+          var urlLang = new URLSearchParams(location.search).get("lang");
+          var savedLang = urlLang || localStorage.getItem("floatshot-lang");
+          if (savedLang === "en" || savedLang === "zh") {
+            document.documentElement.dataset.lang = savedLang;
+          }
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="site-header" id="top">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="FloatShot Home">
+          <img class="brand-icon" src="./favicon.svg" alt="" width="28" height="28" />
+          <span class="brand-wordmark">FloatShot</span>
+          <span class="brand-cn" data-i18n="brandCn">浮影</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary Navigation">
+          <a href="#demos" data-i18n="navDemos">交互演示</a>
+          <a href="#ai-ocr" data-i18n="navAiOcr">OCR 与翻译</a>
+          <a href="#features" data-i18n="navFeatures">全部能力</a>
+          <a href="#shortcuts" data-i18n="navShortcuts">快捷键</a>
+          <a href="#download" data-i18n="navDownload">免费下载</a>
+          <a href="#faq" data-i18n="navFaq">常见问题</a>
+        </nav>
+
+        <div class="header-actions">
+          <button type="button" class="icon-pill lang-btn" id="lang-toggle" aria-label="Switch Language">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+            </svg>
+            <span id="lang-label">EN</span>
+          </button>
+
+          <button type="button" class="icon-pill theme-btn" id="theme-toggle" aria-label="Toggle Color Theme">
+            <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+
+          <a href="#download" class="nav-cta" data-i18n="navCta">免费下载</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <!-- HERO SECTION (CONCISE 2-SCENARIO 4-STEP LIVE PIN CHOREOGRAPHY) -->
+      <section class="hero-section">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span data-i18n="heroEyebrow">按一下 F1 · 把想盯的画面钉在右上角，切走继续办公</span>
+            </div>
+            <h1 class="hero-title">
+              <span data-i18n="heroTitle1">边办公，边盯屏</span>
+              <span class="hero-accent" data-i18n="heroTitle2">框一下拖到右上角，切去哪都实时动</span>
+            </h1>
+            <p class="hero-subtitle" data-i18n="heroSubtitle">
+              边写文档边看股票实时 K 线，或把正在播放的腾讯视频（英文版展示 YouTube）单独框成小窗放右上角——按 F1 框一下拖到右上角，切去别的软件或桌面照样继续办公；还内置 AI 图片原位翻译、离线 OCR、自动长截图与内录录屏。
+            </p>
+
+            <div class="hero-cta-group">
+              <a href="#download" class="btn-primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12m0 0-4-4m4 4 4-4"/>
+                  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+                </svg>
+                <span data-i18n="heroPrimaryCta">免费下载 FloatShot</span>
+              </a>
+              <a href="#demos" class="btn-secondary">
+                <span data-i18n="heroSecondaryCta">亲自拖一拖右上角浮窗</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14m-6-6 6 6-6 6"/>
+                </svg>
+              </a>
+            </div>
+
+            <div class="hero-trust">
+              <span class="trust-item">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span data-i18n="trustFree">永久免费下载 · 无订阅无内购</span>
+              </span>
+              <span class="trust-item">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span data-i18n="trustAiOcr">AI 原位图片翻译 · 离线 OCR</span>
+              </span>
+              <span class="trust-item">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span data-i18n="trustLocal">100% 本地运算 · Rust 内核</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="hero-stage-wrap">
+            <div class="desktop-stage" id="hero-desktop-stage" aria-label="Interactive Product Preview">
+              <div class="mac-menubar">
+                <div class="mac-menu-left">
+                  <svg class="apple-mark" width="11" height="13" viewBox="0 0 24 28" fill="currentColor" aria-hidden="true">
+                    <path d="M19.6 14.8c0-3.1 2.5-4.6 2.6-4.7-1.4-2.1-3.6-2.4-4.4-2.4-1.9-.2-3.7 1.1-4.6 1.1-.9 0-2.4-1.1-4-1.1-2 0-3.9 1.2-5 3-2.1 3.7-.5 9.1 1.5 12.1 1 1.5 2.2 3.1 3.8 3 1.5-.1 2.1-1 3.9-1 1.8 0 2.3 1 4 1 1.7 0 2.7-1.5 3.7-3 1.2-1.7 1.6-3.4 1.7-3.5-.1-.1-3.2-1.2-3.2-4.5zM16.5 5.4c.8-1 1.4-2.4 1.2-3.8-1.2.1-2.7.8-3.5 1.8-.7.9-1.4 2.3-1.2 3.7 1.4.1 2.7-.7 3.5-1.7z"/>
+                  </svg>
+                  <strong id="hero-menubar-app">TradingView</strong>
+                  <span data-i18n="menuFile">文件</span>
+                  <span data-i18n="menuEdit">编辑</span>
+                  <span data-i18n="menuView">显示</span>
+                </div>
+                <div class="mac-menu-right">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="10" width="7" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>
+                  <svg width="15" height="11" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="2" width="20" height="10" rx="2.5"/><rect x="3.5" y="4.2" width="13" height="5.6" rx="1" fill="currentColor" stroke="none"/><path d="M23 5v4" stroke-linecap="round"/></svg>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16.05a6 6 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none"/></svg>
+                  <span class="mac-clock" data-i18n="macClock">周一 09:41</span>
+                </div>
+              </div>
+
+              <div class="stage-canvas real-stage" id="hero-stage"></div>
+            </div>
+
+            <div class="choreo-timeline" id="choreo-timeline" aria-label="Workflow Steps">
+              <button type="button" class="step-pill active" data-phase="1"><i>1</i><span data-i18n="phase1">源画面运行中</span></button>
+              <span class="step-arrow">→</span>
+              <button type="button" class="step-pill" data-phase="2"><i>2</i><span data-i18n="phase2">F1 框选截图</span></button>
+              <span class="step-arrow">→</span>
+              <button type="button" class="step-pill" data-phase="3"><i>3</i><span data-i18n="phase3">拖送到右上角</span></button>
+              <span class="step-arrow">→</span>
+              <button type="button" class="step-pill" data-phase="4"><i>4</i><span data-i18n="phase4">切走继续办公</span></button>
+            </div>
+
+            <div class="scenario-tabs two-tabs" role="tablist" aria-label="Use Case Scenarios">
+              <button type="button" class="scenario-tab active" data-scenario="0" role="tab" aria-selected="true">
+                <span class="scenario-progress"><i></i></span>
+                <span class="scenario-title" data-i18n="scen0">01 · 股票行情盯盘：框选拖到右上角，切回文档继续办公</span>
+              </button>
+              <button type="button" class="scenario-tab" data-scenario="1" role="tab" aria-selected="false">
+                <span class="scenario-progress"><i></i></span>
+                <span class="scenario-title" data-i18n="scen1">02 · 腾讯视频边看边办公：框选播放画面放右上角，切走照样播</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE LIVE SANDBOX SECTION (6 INTERACTIVE MODES) -->
+      <section class="section alt-surface" id="demos">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker" data-i18n="demosKicker">交互演示</span>
+              <h2 class="section-title" data-i18n="demosHeading">不止浮窗 · 六大高频效率场景亲手试</h2>
+            </div>
+            <p class="section-desc" data-i18n="demosSub">
+              点击模式切换工作流：除了拖拽右上角浮窗、调透明与切换桌面，还能亲手切换体验「AI 图片原位翻译」、窗口美化与自动长截图。
+            </p>
+          </div>
+
+          <div class="mode-tabs six-tabs" role="tablist" aria-label="Capture & Pin Modes">
+            <button type="button" class="mode-tab active" data-mode="stock" role="tab" aria-selected="true">
+              <span class="mode-num">01</span>
+              <span data-i18n="modeStockTab">股票右上角盯盘</span>
+            </button>
+            <button type="button" class="mode-tab" data-mode="video" role="tab" aria-selected="false">
+              <span class="mode-num">02</span>
+              <span data-i18n="modeVideoTab">腾讯视频角落追剧</span>
+            </button>
+            <button type="button" class="mode-tab" data-mode="ocr" role="tab" aria-selected="false">
+              <span class="mode-num">03</span>
+              <span data-i18n="modeOcrTab">OCR 与原位翻译</span>
+            </button>
+            <button type="button" class="mode-tab" data-mode="annotate" role="tab" aria-selected="false">
+              <span class="mode-num">04</span>
+              <span data-i18n="modeAnnotTab">聚光灯标注与美化</span>
+            </button>
+            <button type="button" class="mode-tab" data-mode="scroll" role="tab" aria-selected="false">
+              <span class="mode-num">05</span>
+              <span data-i18n="modeScrollTab">自动滚动长截图</span>
+            </button>
+            <button type="button" class="mode-tab" data-mode="record" role="tab" aria-selected="false">
+              <span class="mode-num">06</span>
+              <span data-i18n="modeRecordTab">锁定窗口 + 内录录屏</span>
+            </button>
+          </div>
+
+          <div class="sandbox-card">
+            <div class="sandbox-left">
+              <div class="sandbox-stage" id="sandbox-stage">
+                <div class="sandbox-topbar">
+                  <div class="sandbox-space-badges">
+                    <span class="space-badge" id="sandbox-space-label">桌面 2 · 切换后的办公桌面</span>
+                    <span class="source-status-badge" id="sandbox-source-status" data-i18n="sourceStatus">源窗口：后台实时直采中</span>
+                  </div>
+                  <button type="button" class="switch-space-btn" id="sandbox-switch-space">
+                    <span data-i18n="switchSpaceBtn">切到另一个桌面 →</span>
+                  </button>
+                </div>
+
+                <div class="sandbox-desktop-bg" id="sandbox-desktop-bg"></div>
+
+                <div class="sandbox-live-pin" id="sandbox-live-pin">
+                  <div class="pin-top-chrome sandbox-bar-handle" id="sandbox-bar-handle" title="拖拽顶部工具栏或画面移动位置">
+                    <span class="pin-badge">
+                      <i class="dot-live" id="sandbox-dot"></i>
+                      <span id="sandbox-pin-status">实时 · NVDA 股票看盘</span>
+                    </span>
+                    <div class="pin-bar-controls">
+                      <button type="button" class="mini-btn" id="sandbox-pin-pause-inline">❚❚</button>
+                      <button type="button" class="mini-btn active" id="sandbox-topmost-btn" data-i18n="liveTopmostPill">置顶</button>
+                      <button type="button" class="mini-btn active" id="sandbox-spaces-btn" data-i18n="liveSpacesPill">跨桌面</button>
+                      <span class="mini-btn-text" id="sandbox-fps-readout">15 fps</span>
+                    </div>
+                  </div>
+                  <div class="sandbox-pin-canvas" id="sandbox-pin-canvas"></div>
+                </div>
+              </div>
+
+              <div class="try-dock">
+                <span class="try-label" data-i18n="tryLabel">动手试一试</span>
+                <label class="dock-control">
+                  <span data-i18n="dockOpacity">不透明度</span>
+                  <input type="range" id="dock-opacity" min="25" max="100" value="100" />
+                  <strong id="dock-opacity-val">100%</strong>
+                </label>
+                <label class="dock-control">
+                  <span data-i18n="dockFps">刷新帧率</span>
+                  <select id="dock-fps">
+                    <option value="1">1 fps</option>
+                    <option value="5">5 fps</option>
+                    <option value="10">10 fps</option>
+                    <option value="15" selected>15 fps</option>
+                    <option value="30">30 fps</option>
+                    <option value="60">60 fps</option>
+                  </select>
+                </label>
+                <button type="button" class="dock-pause-btn" id="dock-pause" data-i18n="dockPause">暂停浮窗</button>
+              </div>
+            </div>
+
+            <div class="sandbox-right">
+              <div class="mode-index" id="mode-index">01</div>
+              <h3 class="mode-heading" id="mode-heading">股票盯盘浮窗 · 放右上角边办公边看</h3>
+              <p class="mode-desc" id="mode-desc"></p>
+
+              <div class="steps-block">
+                <div class="steps-title" data-i18n="stepsTitle">三步搞定</div>
+                <ol class="steps-list" id="mode-steps"></ol>
+              </div>
+
+              <p class="mode-footnote" id="mode-footnote"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONTINUITY & NON-OCCLUDING CALLOUT -->
+      <section class="section">
+        <div class="container continuity-grid">
+          <div class="continuity-copy">
+            <span class="section-kicker" data-i18n="contKicker">不遮挡 · 不断流</span>
+            <h2 class="section-title" data-i18n="contHeading">菜单栏放在画面上面<br />切到别的桌面照样直播</h2>
+            <p class="section-desc" data-i18n="contDesc">
+              传统浮窗会把控制条盖在走势顶行或视频字幕上。FloatShot 把控制栏专门放到浮窗正上方，并结合 macOS 窗口级 Backing Store 直采与全空间穿透，即使切换到别的桌面全屏办公，右上角小窗依旧流畅同步。
+            </p>
+            <div class="cont-highlights">
+              <div class="cont-point">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1.5"/><rect x="3" y="10" width="18" height="10" rx="2"/></svg>
+                <div>
+                  <strong data-i18n="contP1Title">零像素遮挡顶部控制栏</strong>
+                  <p data-i18n="contP1Body">切换源窗口、暂停定格、调帧率与不透明度全部放在浮窗外上方，一像素也不挡字幕与报价。</p>
+                </div>
+              </div>
+              <div class="cont-point">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="13" height="11" rx="2"/><rect x="9" y="9" width="13" height="11" rx="2"/></svg>
+                <div>
+                  <strong data-i18n="contP2Title">目标窗口可随时后台热切换</strong>
+                  <p data-i18n="contP2Body">直接在顶部控制栏下拉切回行情或视频窗口，不用再回原窗口重新框选。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="continuity-diagram tilted-spaces" aria-hidden="true">
+            <div class="space-screen back-screen">
+              <div class="mini-mac-bar">
+                <span class="mm-left"> <strong data-i18n="diagApp1">腾讯视频</strong></span>
+                <span class="mm-right" data-i18n="macClock">周一 09:41</span>
+              </div>
+              <div class="mini-space-tag" data-i18n="diagSpace1">桌面 1 · 视频正在播放</div>
+              <div class="mini-app-frame">
+                <div class="mock-dots"><i></i><i></i><i></i></div>
+                <div class="landscape-hero">
+                  <svg viewBox="0 0 260 110" class="diag-svg" preserveAspectRatio="xMidYMid slice">
+                    <rect width="260" height="110" fill="#13263E"/>
+                    <circle cx="198" cy="36" r="16" fill="#FDE68A" opacity="0.88"/>
+                    <path d="M0 84 L74 42 L138 72 L205 32 L260 66 L260 110 L0 110 Z" fill="#2A445C"/>
+                    <path d="M0 98 L95 56 L168 86 L236 52 L260 76 L260 110 L0 110 Z" fill="#0F172A"/>
+                  </svg>
+                  <span class="play-orb">▶</span>
+                </div>
+              </div>
+            </div>
+
+            <svg class="curved-switch-arrow" viewBox="0 0 110 70" fill="none">
+              <path d="M8 22 C 42 2, 74 8, 98 34" stroke="#60A5FA" stroke-width="1.8" stroke-dasharray="4 4" stroke-linecap="round"/>
+              <path d="M90 34 L100 36 L98 25" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="switch-caption" data-i18n="diagArrow">切换桌面继续办公</span>
+
+            <div class="space-screen front-screen">
+              <div class="mini-mac-bar">
+                <span class="mm-left"> <strong data-i18n="diagApp2">飞书文档</strong></span>
+                <span class="mm-right" data-i18n="macClock">周一 09:41</span>
+              </div>
+              <div class="mini-space-tag" data-i18n="diagSpace2">桌面 2 · 专心办公（右上角继续播）</div>
+              <div class="mini-notes-doc">
+                <strong data-i18n="diagNoteTitle">项目进度与待办</strong>
+                <span class="nline w-85"></span>
+                <span class="nline w-70"></span>
+                <span class="nline w-60"></span>
+                <small data-i18n="diagNoteFoot">确认负责人和截止日期。</small>
+              </div>
+
+              <div class="diag-float-pip top-right-pin">
+                <div class="diag-pip-bar">
+                  <i class="dot-live"></i>
+                  <span data-i18n="diagPipBar">实时 · 腾讯视频</span>
+                </div>
+                <div class="diag-pip-frame">
+                  <svg viewBox="0 0 160 74" class="diag-svg" preserveAspectRatio="xMidYMid slice">
+                    <rect width="160" height="74" fill="#13263E"/>
+                    <circle cx="122" cy="24" r="10" fill="#FDE68A" opacity="0.88"/>
+                    <path d="M0 58 L48 30 L94 50 L138 24 L160 44 L160 74 L0 74 Z" fill="#2A445C"/>
+                    <path d="M0 68 L64 42 L112 60 L160 38 L160 74 L0 74 Z" fill="#0F172A"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DEDICATED SPOTLIGHT SECTION: AI IN-IMAGE TRANSLATION, DUAL OCR & HISTORY RE-EDIT -->
+      <section class="section alt-surface" id="ai-ocr">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker" data-i18n="aiKicker">不止浮窗 · 智能识图与原位翻译</span>
+              <h2 class="section-title" data-i18n="aiHeading">图中英文直接原位换成中文，截图里的字句句能搜</h2>
+            </div>
+            <p class="section-desc" data-i18n="aiSub">
+              遇到外文界面、报错堆栈或架构图，不必切窗口复制粘贴：本地离线秒提 OCR，或一键把图里的英文自动抹除并原位回填成可编辑中文。
+            </p>
+          </div>
+
+          <div class="ai-tabs" role="tablist" aria-label="OCR & Translation Showcase">
+            <button type="button" class="ai-tab active" data-aitab="translate" role="tab" aria-selected="true">
+              <span class="mode-num">01</span>
+              <span data-i18n="aiTabTrans">AI 图片原位翻译（英文直接变中文）</span>
+            </button>
+            <button type="button" class="ai-tab" data-aitab="ocr" role="tab" aria-selected="false">
+              <span class="mode-num">02</span>
+              <span data-i18n="aiTabOcr">本地离线 + AI 视觉双引擎 OCR</span>
+            </button>
+            <button type="button" class="ai-tab" data-aitab="history" role="tab" aria-selected="false">
+              <span class="mode-num">03</span>
+              <span data-i18n="aiTabHist">搜图中文字找旧图 · 图层「再编辑」</span>
+            </button>
+          </div>
+
+          <div class="ai-workbench-card" id="ai-ocr-stage"></div>
+
+          <div class="ai-pillars-grid">
+            <div class="ai-pillar">
+              <strong data-i18n="aiP1Title">自动取样底色抹除，译后仍可编辑</strong>
+              <p data-i18n="aiP1Desc">识别每行英文框并采样周围像素背景色与高对比前景色，译成中文后生成原生矢量文字图层，字号与位置都能随时拖拽微调。</p>
+            </div>
+            <div class="ai-pillar">
+              <strong data-i18n="aiP2Title">离线优先 · 自定义接口 API Key 仅存本机</strong>
+              <p data-i18n="aiP2Desc">日常 OCR 直接调用系统离线视觉引擎（零联网、毫秒出字）；AI 翻译与看图支持填写任何 OpenAI 兼容模型，密钥仅存在本地电脑。</p>
+            </div>
+            <div class="ai-pillar">
+              <strong data-i18n="aiP3Title">保存后自带「再编辑」，旧图搜字秒定位</strong>
+              <p data-i18n="aiP3Desc">所有保存截图自动建立图内 OCR 文字、命名与标签索引；保留底图与图层文档，几天后点「再编辑」仍能挪动红箭头或打码框。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 12-CARD FULL FEATURE ARSENAL BENTO GRID -->
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker" data-i18n="featKicker">全部功能特性</span>
+              <h2 class="section-title" data-i18n="featHeading">截、译、标、贴、录、搜，一个轻量工具全搞定</h2>
+            </div>
+            <p class="section-desc" data-i18n="featSub">
+              不止有不遮挡实时浮窗，还囊括 AI 原位图片翻译、窗口外壳美化、三模打码、自动滚动长截图、系统内录与历史再编辑。
+            </p>
+          </div>
+
+          <div class="bento-grid">
+            <!-- 1. Non-occluding Top Control Bar -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-mini-pip">
+                  <div class="b-pip-bar">
+                    <span class="b-bar-left"><i class="dot-live"></i> LIVE · 15</span>
+                    <span class="b-bar-btns"><span>❚❚</span><span class="on" data-i18n="liveTopmostPill">置顶</span><span>×</span></span>
+                  </div>
+                  <div class="b-pip-scene b-pip-stock">
+                    <svg viewBox="0 0 180 70" class="b-svg" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                      <rect width="180" height="70" fill="#0F172A"/>
+                      <path d="M8 52 Q 55 40, 102 32 T 172 14" fill="none" stroke="#60A5FA" stroke-width="1.8"/>
+                      <rect x="20" y="38" width="6" height="14" rx="1" fill="#10B981"/><rect x="38" y="34" width="6" height="16" rx="1" fill="#EF4444"/><rect x="56" y="28" width="6" height="18" rx="1" fill="#10B981"/><rect x="74" y="24" width="6" height="15" rx="1" fill="#10B981"/><rect x="92" y="28" width="6" height="12" rx="1" fill="#EF4444"/><rect x="110" y="18" width="6" height="19" rx="1" fill="#10B981"/><rect x="128" y="14" width="6" height="16" rx="1" fill="#10B981"/><rect x="146" y="10" width="6" height="14" rx="1" fill="#10B981"/>
+                    </svg>
+                    <svg class="b-cursor" width="15" height="19" viewBox="0 0 18 22" fill="none" aria-hidden="true">
+                      <path d="M2.2 1.8L2.2 17.8L6.2 13.9L9.1 20.1L11.6 19L8.7 12.9L14.4 12.9L2.2 1.8Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.6"/>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="f1Title">顶部独立控制栏</h3>
+              <p data-i18n="f1Desc">菜单栏固定停靠在浮窗上方 36px 独立区域，不压走势图也不挡视频字幕，移出鼠标绝不卡死。</p>
+            </article>
+
+            <!-- 2. Background Backing-Store Streaming -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-occluded-demo">
+                  <div class="b-win-back">
+                    <div class="b-dots"><i></i><i></i><i></i></div>
+                    <svg viewBox="0 0 140 52" class="b-line-svg" aria-hidden="true">
+                      <path d="M6 42 L32 30 L58 34 L88 18 L116 22 L136 10" fill="none" stroke="#60A5FA" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <span class="b-sync-ico">↻</span>
+                  </div>
+                  <div class="b-win-front">
+                    <div class="b-dots"><i></i><i></i><i></i></div>
+                    <span class="b-skel w70"></span>
+                    <span class="b-skel w50"></span>
+                  </div>
+                  <div class="b-pin-mini">
+                    <svg viewBox="0 0 70 36" class="b-line-svg" aria-hidden="true">
+                      <path d="M4 28 L20 18 L34 22 L50 10 L66 8" fill="none" stroke="#34D399" stroke-width="2"/>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="f2Title">后台遮挡照样实时刷新</h3>
+              <p data-i18n="f2Desc">直接读取源窗口 Backing Store，哪怕行情或腾讯视频被别的窗口完全盖住，右上角浮窗依然流畅播放。</p>
+            </article>
+
+            <!-- 3. AI In-Image English-to-Chinese Replacement -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-translate-art">
+                  <div class="b-tr-row src"><code>Build Passed · 0 Errors</code><span>EN</span></div>
+                  <div class="b-tr-arrow">↓ <em data-i18n="bAiInPlaceTag">取样底色 · 原位替换</em></div>
+                  <div class="b-tr-row dst"><strong>构建通过 · 零错误</strong><span>中</span></div>
+                </div>
+              </div>
+              <h3 data-i18n="fAiTransTitle">AI 图片原位英文译中文</h3>
+              <p data-i18n="fAiTransDesc">自动识别图中英文行并取样周围底色抹除，再原位回填可编辑中文图层；支持自配 OpenAI 兼容模型。</p>
+            </article>
+
+            <!-- 4. Dual Engine OCR (Local Offline + AI Vision) -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-ocr-art">
+                  <div class="b-ocr-switch">
+                    <span class="on" data-i18n="bOcrLocal">本地离线</span>
+                    <span data-i18n="bOcrAi">AI 看图</span>
+                  </div>
+                  <div class="b-ocr-lines">
+                    <span class="ocr-det"><code>Latency: 0.4ms</code></span>
+                    <span class="ocr-det"><code>GET /v1/frames</code></span>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="fOcrTitle">离线 OCR + 大模型看图</h3>
+              <p data-i18n="fOcrDesc">系统离线 OCR 零联网毫秒出字；复杂代码、表格或模糊海报可一键切至大模型视觉识字直接复制。</p>
+            </article>
+
+            <!-- 5. One-Click Window Frame Beautifier -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-beautify-art">
+                  <div class="b-grad-bg">
+                    <div class="b-beauti-win">
+                      <div class="b-beauti-head"><i class="r"></i><i class="y"></i><i class="g"></i><span>B · Beautify</span></div>
+                      <div class="b-beauti-body">
+                        <span class="b-skel w70"></span>
+                        <span class="b-skel w50"></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="fBeautifyTitle">一键窗口圆角投影美化</h3>
+              <p data-i18n="fBeautifyDesc">按 B 键瞬间加上渐变压花背景、圆角、macOS 标题栏与立体阴影，支持自定义参数并「设为默认」。</p>
+            </article>
+
+            <!-- 6. Spotlight, 3-Mode Redact & Frosted Text -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-annot-art">
+                  <div class="b-annot-head"><span data-i18n="bSpotTag">聚光灯 S</span><span data-i18n="bRedactTag">三模打码 M</span></div>
+                  <div class="b-annot-canvas">
+                    <span class="b-mosaic-grid"></span>
+                    <span class="b-num-badge">1</span>
+                    <svg class="b-arrow-svg" viewBox="0 0 80 34" fill="none" aria-hidden="true">
+                      <path d="M10 24 Q 40 6, 68 18" stroke="#EF4444" stroke-width="2.4" stroke-linecap="round"/>
+                      <path d="M62 12 L70 19 L60 22" stroke="#EF4444" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="f4Title">聚光灯、三模打码与磨砂字卡</h3>
+              <p data-i18n="f4Desc">内置聚光灯聚焦、像素马赛克/高斯模糊/纯色遮挡（框选或涂抹）、磨砂文字卡片、自增序号与水印裁剪。</p>
+            </article>
+
+            <!-- 7. Auto & Manual Scroll Stitch -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-scroll-art">
+                  <div class="b-scroll-head" data-i18n="bStitchTag">自动滚动 · 去重顶栏</div>
+                  <div class="b-scroll-cols">
+                    <div class="b-sc-left"><i></i><i class="hi"></i><i></i></div>
+                    <div class="b-sc-arrow">→</div>
+                    <div class="b-sc-strip"><i></i><i></i><i></i><i></i></div>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="fScrollTitle">自动滚动去重长截图</h3>
+              <p data-i18n="fScrollDesc">支持自动向下滚动或手动滚轮控制，实时预览接缝并自动剔除网页固定顶栏与侧栏，结束可直接再编辑。</p>
+            </article>
+
+            <!-- 8. Locked Window + System Audio & Mic Recording -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-cascade-wins">
+                  <div class="b-cas c1"><span></span></div>
+                  <div class="b-cas c2"><i>● REC · H.264</i></div>
+                  <div class="b-cas c3">
+                    <small data-i18n="bAudioTag">系统内录 + 麦克风</small>
+                    <div class="b-bar"><i style="width: 78%"></i></div>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="f6Title">锁定窗口 + 扬声器/麦录屏</h3>
+              <p data-i18n="f6Desc">锁定源窗口录制 MP4 / GIF（切窗或遮挡不穿帮），支持系统内录与麦克风混录、指针显隐与最小化暂停。</p>
+            </article>
+
+            <!-- 9. History Full-Text OCR Search & Layer Re-Edit -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-history-art">
+                  <div class="b-h-search">🔍 BackingStore · #API</div>
+                  <div class="b-h-row">
+                    <span>release_v010.png</span>
+                    <em data-i18n="bReeditBtn">再编辑</em>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="fHistoryTitle">历史 OCR 秒搜与「再编辑」</h3>
+              <p data-i18n="fHistoryDesc">按图中 OCR 文字、名称或标签搜出旧截图，保留独立矢量图层随时「再编辑」，支持收藏夹与回收站。</p>
+            </article>
+
+            <!-- 10. Pixel Loupe, Color Picker (C) & Repeat Last Region -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-loupe-art">
+                  <div class="b-loupe-ring">
+                    <span class="b-cross-h"></span>
+                    <span class="b-cross-v"></span>
+                  </div>
+                  <div class="b-loupe-meta">
+                    <code>#2563EB</code>
+                    <span data-i18n="bColorCopy">按 C 复制色值</span>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="fLoupeTitle">像素放大镜与 C 键取色</h3>
+              <p data-i18n="fLoupeDesc">框选时自带像素级坐标与放大镜，按 C 一键复制 HEX/RGB；支持「重截上次区域」与 Shift/Alt/Space 微调。</p>
+            </article>
+
+            <!-- 11. 6-Tier FPS & Idle Auto Skip -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-fps-meter">
+                  <div class="b-fps-nums">
+                    <span>1</span><span>5</span><span>10</span><span>15</span><span>30</span><strong>60</strong><small>fps</small>
+                  </div>
+                  <div class="b-slider-track">
+                    <i class="b-slider-fill"></i>
+                    <i class="b-slider-thumb"></i>
+                  </div>
+                  <span class="b-fps-note" data-i18n="bFpsNote">支持静止帧自动跳帧省电</span>
+                </div>
+              </div>
+              <h3 data-i18n="f3Title">六档帧率 + 静止自动跳帧</h3>
+              <p data-i18n="f3Desc">支持 1–60 fps 实时切换；画面静止时自动跳过编码与传帧，后台挂一排浮窗也几乎不吃 CPU。</p>
+            </article>
+
+            <!-- 12. Dual Pin Groups, Floating Preview Card & Quick Save -->
+            <article class="bento-card">
+              <div class="bento-art">
+                <div class="b-menu-demo">
+                  <div class="b-mac-strip">
+                    <span></span>
+                    <span class="b-tray-ico">❏</span>
+                  </div>
+                  <div class="b-menu-pop">
+                    <div class="b-pop-row"><span data-i18n="bMenuSel">框选 / 重截上次区域</span><kbd>F1</kbd></div>
+                    <div class="b-pop-row"><span data-i18n="bMenuPin">双组静态贴图切换</span><kbd>F3</kbd></div>
+                    <div class="b-pop-row"><span data-i18n="bMenuQuick">无弹窗快存 + 预览卡</span><span>✓</span></div>
+                  </div>
+                </div>
+              </div>
+              <h3 data-i18n="f7Title">双组贴图、预览卡与无感快存</h3>
+              <p data-i18n="f7Desc">F3 一键把剪贴板图/色卡钉在桌面上并支持双组切换；复制保存后四角弹出预览卡片，支持命名模板一键快存。</p>
+            </article>
+          </div>
+
+          <div class="capability-strip">
+            <span data-i18n="cap1">✓ Rust + Tauri 2 轻量原生</span>
+            <span data-i18n="cap2">✓ 跟随系统 / 深色 / 浅色外观</span>
+            <span data-i18n="cap3">✓ 裁剪 / 90° 旋转 / 自定义水印</span>
+            <span data-i18n="cap4">✓ 像素级放大镜与吸管取色</span>
+            <span data-i18n="cap5">✓ 复制/保存后四角悬浮预览卡</span>
+            <span data-i18n="cap6">✓ 命名变量模板无弹窗快存</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SHORTCUTS SECTION (9 CARDS) -->
+      <section class="section alt-surface" id="shortcuts">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker" data-i18n="scKicker">效率热键</span>
+              <h2 class="section-title" data-i18n="scHeading">一按即得，全部快捷键可在设置中自定义</h2>
+            </div>
+            <div class="platform-switch" role="group" aria-label="Operating System Shortcuts">
+              <button type="button" class="plat-btn active" data-platform="mac">macOS</button>
+              <button type="button" class="plat-btn" data-platform="win">Windows</button>
+            </div>
+          </div>
+
+          <div class="shortcuts-grid">
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>F1</kbd></div>
+              <strong data-i18n="scF1Title">冻结屏幕并框选</strong>
+              <span data-i18n="scF1Desc">截图、AI 原位翻译、实时浮窗、滚动长截图或录屏总入口</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd data-mod="shiftCtrl">⇧ / ⌘</kbd> + <kbd>F1</kbd></div>
+              <strong data-i18n="scQuickTitle">极速复制 / 自动抓窗</strong>
+              <span data-i18n="scQuickDesc">组合键直拷选区到剪贴板，或直接捕捉光标所在窗口进入标注</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>F3</kbd></div>
+              <strong data-i18n="scF3Title">剪贴板一键贴图</strong>
+              <span data-i18n="scF3Desc">把剪贴板里的图片、颜色代码或文本卡片瞬间钉在桌面上</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>Shift / Ctrl</kbd> + <kbd>F3</kbd></div>
+              <strong data-i18n="scGroupTitle">一键显隐与双组切换</strong>
+              <span data-i18n="scGroupDesc">临时隐藏桌面全部贴图，或在两组贴图工作区之间秒切</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>B</kbd> · <kbd>S</kbd> · <kbd>M</kbd></div>
+              <strong data-i18n="scEditMoreTitle">窗口美化 · 聚光灯 · 打码</strong>
+              <span data-i18n="scEditMoreDesc">标注模式单键开关渐变圆角外壳（B）、聚光灯（S）与三模打码（M）</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>C</kbd> / <kbd>Space</kbd></div>
+              <strong data-i18n="scColorTitle">放大镜取色 · 平移选区</strong>
+              <span data-i18n="scColorDesc">选区时按 C 复制像素 HEX/RGB 色值，按住 Space 整体平移选区</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>R / O / A / T / N</kbd></div>
+              <strong data-i18n="scToolsTitle">单键切换全套标注工具</strong>
+              <span data-i18n="scToolsDesc">矩形 R、椭圆 O、箭头 A、画笔 P、文字 T、序号 N、水印 W 秒切</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd>Space</kbd> / <kbd>Esc</kbd></div>
+              <strong data-i18n="scLiveTitle">定格与关闭实时浮窗</strong>
+              <span data-i18n="scLiveDesc">聚焦浮窗后按空格暂停最后一帧（不影响源软件），Esc 关闭</span>
+            </div>
+            <div class="shortcut-card">
+              <div class="kbd-row"><kbd data-mod="wheel">Wheel / ⌘+Wheel</kbd></div>
+              <strong data-i18n="scWheelTitle">滚轮缩放与透明调节</strong>
+              <span data-i18n="scWheelDesc">纯滚轮无级缩放浮窗大小，按住修饰键滚动可调成半透明继续写文档</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRIVACY CALLOUT BAND -->
+      <section class="section privacy-band">
+        <div class="container">
+          <div class="privacy-box">
+            <div class="privacy-left">
+              <div class="lock-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+                </svg>
+              </div>
+              <div>
+                <h2 class="privacy-title" data-i18n="privTitle">所有画面与密钥，永远留在你的本地设备</h2>
+                <p class="privacy-desc" data-i18n="privDesc">
+                  FloatShot（浮影）没有账号体系、不收集遥测数据。日常截图、实时浮窗与系统 OCR 100% 本地完成；仅当你主动点击「AI 看图 / 原位翻译」时，才会向你自己填写的 OpenAI 兼容接口发送当前截图区域，API Key 也只保存在本机。
+                </p>
+              </div>
+            </div>
+            <div class="privacy-stamp">LOCAL BY DESIGN ✓</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FREE DOWNLOAD HUB -->
+      <section class="section alt-surface" id="download">
+        <div class="container">
+          <div class="section-head center">
+            <span class="section-kicker" data-i18n="dlKicker">完全免费</span>
+            <h2 class="section-title" data-i18n="dlHeading">为你的电脑免费下载 FloatShot（浮影）</h2>
+            <p class="section-desc" data-i18n="dlSub">
+              个人与商业用途皆免费。支持 macOS 与 Windows 双平台，无广告、无功能锁定。
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <div class="download-card" id="dl-card-mac">
+              <div class="dl-head">
+                <div class="dl-os">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/>
+                  </svg>
+                  <div>
+                    <h3>FloatShot for macOS</h3>
+                    <span class="dl-ver">v0.1.0 · Universal (.dmg)</span>
+                  </div>
+                </div>
+                <span class="dl-badge" id="mac-recommended-badge" data-i18n="dlRecommended">当前系统推荐</span>
+              </div>
+              <ul class="dl-specs">
+                <li data-i18n="dlMacSpec1">支持 Apple Silicon（M1–M4）与 Intel Mac</li>
+                <li data-i18n="dlMacSpec2">原生 CoreGraphics 窗口直采与离线 Vision OCR</li>
+                <li data-i18n="dlMacSpec3">Apple VideoToolbox H.264 硬件加速与系统内录</li>
+              </ul>
+              <a
+                href="https://github.com/licc168/floatshot/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-primary full dl-action"
+                data-os="macos"
+              >
+                <span data-i18n="dlMacBtn">下载 macOS 安装包（.dmg）</span>
+              </a>
+              <code class="dl-cli">npm run setup:mac-cert && npm run dev:mac</code>
+            </div>
+
+            <div class="download-card" id="dl-card-win">
+              <div class="dl-head">
+                <div class="dl-os">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M3 4.5 11.2 3.3v8H3v-6.8zm9.3-1.4L21 1.8v9.5h-8.7V3.1zM3 12.6h8.2v8.1L3 19.5v-6.9zm9.3 0H21v9.6l-8.7-1.3v-8.3z"/>
+                  </svg>
+                  <div>
+                    <h3>FloatShot for Windows</h3>
+                    <span class="dl-ver">v0.1.0 · x64 (.msi / .exe)</span>
+                  </div>
+                </div>
+                <span class="dl-badge" id="win-recommended-badge" data-i18n="dlRecommended">当前系统推荐</span>
+              </div>
+              <ul class="dl-specs">
+                <li data-i18n="dlWinSpec1">支持 Windows 10 / 11（64 位 · WebView2）</li>
+                <li data-i18n="dlWinSpec2">系统原生离线文字识别 OCR（WinRT）与高清录屏</li>
+                <li data-i18n="dlWinSpec3">低开销 GIF 录制，安装 ffmpeg 后自动支持 MP4 与音频</li>
+              </ul>
+              <a
+                href="https://github.com/licc168/floatshot/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-primary full dl-action"
+                data-os="windows"
+              >
+                <span data-i18n="dlWinBtn">下载 Windows 安装包（.exe）</span>
+              </a>
+              <code class="dl-cli">npm install && npm run tauri build</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ ACCORDION (8 ITEMS) -->
+      <section class="section" id="faq">
+        <div class="container faq-grid">
+          <div class="faq-left">
+            <span class="section-kicker" data-i18n="faqKicker">常见问题</span>
+            <h2 class="section-title" data-i18n="faqHeading">你可能想知道</h2>
+            <p class="section-desc" data-i18n="faqSub">
+              关于顶部控制栏、抗遮挡直采、AI 原位翻译与离线 OCR 的透明解答。
+            </p>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>
+                <span data-i18n="q1">实时浮窗为什么要把菜单栏放到画面上面？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a1">把 30px 工具栏放到浮窗正上方独立空间后，工具栏再也不会压住K线价格、代码第一行或视频字幕；同时彻底避免了悬停残留导致的“鼠标移出后菜单栏还留着”的问题。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q2">把股票或腾讯视频拖到右上角后，切换窗口或换到别的桌面会停住吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a2">不会。在 macOS 上 FloatShot 直接读取源窗口 Backing Store 图像，同时把浮窗注册为全空间辅助面板；即使源窗口被完全遮挡、或切换至其他全屏桌面办公，右上角浮窗依旧持续流畅同步。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q7">图片原位翻译（英文变中文）和 OCR 怎么工作？需要额外收费吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a7">FloatShot 软件本身免费无任何内购。常规「识字 OCR」默认使用系统本地离线视觉引擎，零联网秒出字；「AI 看图」与「译成中文（原位替换）」可在设置里填入任意兼容 OpenAI 的接口地址与你自己的 API Key（仅存本机），点一下即可取样背景色抹除原英文并插入可编辑中文图层。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q8">保存后的截图还能修改之前画的箭头或打码吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a8">可以！在历史记录里打开曾保存的截图并点击「再编辑」，FloatShot 会连同干净底图与矢量图层数据一起还原，箭头、马赛克、磨砂字卡和原位翻译的中文图层都能继续拖拽或删除。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q3">为什么 macOS 上需要“屏幕录制”和“辅助功能”权限？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a3">“屏幕录制”用于冻结屏幕进行框选、实时浮窗和长截图拼接；“辅助功能”用于让 F1 / F3 等全局单键随时唤醒截图。所有画面均纯本地实时流转，不会自动上传。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q4">暂停浮窗会影响原本正在播放的腾讯视频或行情吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a4">完全不会。按下空格或点击暂停只会把角落浮窗定格在最后一帧（同时停止采帧省电），源应用里的视频或行情继续正常运行。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q5">右上角浮窗可以缩放大小、调半透明或快捷键切走吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a5">可以。直接拖动四季角落等比缩放、滚轮无级调节尺寸，或按住 ⌘/Ctrl + 滚轮调成半透明方便同时查看后方文档内容。</p>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span data-i18n="q6">MP4 录屏、系统内录与滚动长截图需要额外付费吗？</span>
+                <svg class="faq-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <p data-i18n="a6">全部功能免费开放。自动/手动滚动长截图与 GIF 录屏开箱即用；系统检测到 ffmpeg（macOS 自动调用 VideoToolbox 硬件编码）时，可导出支持扬声器内录与麦克风混录的 H.264 MP4。</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- BOTTOM CONVERSION CTA -->
+      <section class="section bottom-cta">
+        <div class="container bottom-cta-inner">
+          <div class="glow-icon-wrap" aria-hidden="true">
+            <img src="./favicon.svg" alt="" width="72" height="72" />
+          </div>
+          <h2 class="bottom-title" data-i18n="bottomTitle">边工作，边把关键画面钉在右上角</h2>
+          <p class="bottom-sub" data-i18n="bottomSub">轻量、快速、不挡视线。一次安装，满足盯盘、AI 原位图片翻译、OCR、长截图与录屏全部日常。</p>
+          <div class="hero-cta-group center">
+            <a href="#download" class="btn-primary" data-i18n="bottomBtn">立即免费下载 FloatShot</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./favicon.svg" alt="" width="22" height="22" />
+          <strong>FloatShot</strong>
+          <span class="footer-slogan" data-i18n="footerSlogan">截得快，浮得稳，把想看的留在眼前</span>
+        </div>
+        <div class="footer-links">
+          <a href="#demos" data-i18n="navDemos">交互演示</a>
+          <a href="#ai-ocr" data-i18n="navAiOcr">OCR 与翻译</a>
+          <a href="#features" data-i18n="navFeatures">全部能力</a>
+          <a href="#download" data-i18n="navDownload">免费下载</a>
+          <a href="#faq" data-i18n="navFaq">常见问题</a>
+          <a href="https://github.com/licc168/floatshot" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <span class="copyright">© 2026 FloatShot</span>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

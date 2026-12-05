@@ -82,6 +82,8 @@ pub fn run() {
             commands::pin_live_set_fps,
             commands::pin_live_set_topmost,
             commands::pin_live_set_all_workspaces,
+            commands::list_open_windows,
+            commands::pin_live_set_window,
             commands::pin_annotated,
             commands::pin_history,
             commands::pin_path,
@@ -120,6 +122,7 @@ pub fn run() {
             commands::begin_recording,
             commands::set_recording_paused,
             commands::recording_status,
+            commands::select_recording_window,
             commands::stop_recording,
             commands::storage_dir,
             commands::reveal_path,
@@ -165,11 +168,14 @@ pub fn run() {
                 }
                 WindowEvent::Focused(true) if window.label() == "main" => {
                     ui::hide_home_if_dismissed(window);
+                    #[cfg(target_os = "macos")]
+                    crate::hotkey_mac::check_secure_input(window.app_handle());
                 }
-                WindowEvent::Destroyed if window.label() == "recorder" => {
+                WindowEvent::Destroyed if window.label() == "recorder" || window.label().starts_with("recorder-") => {
                     let app = window.app_handle().clone();
+                    let id = window.label().strip_prefix("recorder-").unwrap_or("").to_string();
                     tauri::async_runtime::spawn(async move {
-                        let _ = commands::stop_recording(app).await;
+                        let _ = commands::stop_recording_by_id(app, id).await;
                     });
                 }
                 WindowEvent::Destroyed if window.label().starts_with("pin-") => {

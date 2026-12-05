@@ -796,3 +796,30 @@ void shotlet_restore_foreground(void) {
         dispatch_async(dispatch_get_main_queue(), restore);
     }
 }
+
+void shotlet_pin_set_all_spaces(void *raw, int enabled) {
+    if (raw == NULL) {
+        return;
+    }
+    NSWindow *window = (__bridge NSWindow *)raw;
+    void (^apply)(void) = ^{
+        window.hidesOnDeactivate = NO;
+        NSWindowCollectionBehavior behavior = window.collectionBehavior;
+        behavior |= NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+        if (enabled) {
+            behavior |= NSWindowCollectionBehaviorCanJoinAllSpaces
+                | NSWindowCollectionBehaviorFullScreenAuxiliary
+                | NSWindowCollectionBehaviorCanJoinAllApplications;
+        } else {
+            behavior &= ~(NSWindowCollectionBehaviorCanJoinAllSpaces
+                | NSWindowCollectionBehaviorFullScreenAuxiliary
+                | NSWindowCollectionBehaviorCanJoinAllApplications);
+        }
+        window.collectionBehavior = behavior;
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}

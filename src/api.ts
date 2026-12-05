@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { defaultSettings, type CommitBody, type EditorPayload, type FrozenCapture, type HistoryItem, type LivePinInfo, type Settings } from "./types";
+import { defaultSettings, type CommitBody, type EditorPayload, type FrozenCapture, type HistoryItem, type LivePinInfo, type Settings, type WindowInfo } from "./types";
 
 /** A decoded screenshot. An image element or a canvas that already holds the captured pixels. */
 export type ShotImage = CanvasImageSource & {
@@ -519,6 +519,16 @@ export async function pinLiveSetAllWorkspaces(enabled: boolean): Promise<LivePin
   return call<LivePinInfo | null>("pin_live_set_all_workspaces", { enabled });
 }
 
+export async function listOpenWindows(): Promise<WindowInfo[]> {
+  if (!isTauri()) return [];
+  return call<WindowInfo[]>("list_open_windows");
+}
+
+export async function pinLiveSetWindow(windowId: number, windowTitle: string): Promise<LivePinInfo | null> {
+  if (!isTauri()) return null;
+  return call<LivePinInfo | null>("pin_live_set_window", { windowId, windowTitle });
+}
+
 export type PinPlace = {
   x: number;
   y: number;
@@ -831,6 +841,15 @@ export async function ffmpegAvailable(): Promise<boolean> {
 
 export type RecordAudio = "none" | "mic" | "speaker" | "both";
 
+export type RecordTargetInfo = {
+  windowId?: number;
+  windowTitle?: string;
+  windowCropX?: number;
+  windowCropY?: number;
+  windowCropW?: number;
+  windowCropH?: number;
+};
+
 export async function openRecording(
   screenX: number,
   screenY: number,
@@ -842,30 +861,63 @@ export async function openRecording(
   bitmapH: number,
   pointW: number,
   pointH: number,
-): Promise<void> {
+  target?: RecordTargetInfo,
+): Promise<string> {
   if (!isTauri()) {
-    window.alert("区域录制需要桌面端。");
-    return;
+    const query = target?.windowTitle
+      ? `view=recorder&win=${encodeURIComponent(target.windowTitle)}`
+      : "view=recorder";
+    window.location.assign(`/?${query}`);
+    return "";
   }
-  await call("open_recording", { screenX, screenY, localX, localY, width, height, bitmapW, bitmapH, pointW, pointH });
+  return call<string>("open_recording", {
+    screenX,
+    screenY,
+    localX,
+    localY,
+    width,
+    height,
+    bitmapW,
+    bitmapH,
+    pointW,
+    pointH,
+    windowId: target?.windowId,
+    windowTitle: target?.windowTitle,
+    windowCropX: target?.windowCropX,
+    windowCropY: target?.windowCropY,
+    windowCropW: target?.windowCropW,
+    windowCropH: target?.windowCropH,
+  });
 }
 
-export async function beginRecording(format: "gif" | "mp4", audio: RecordAudio, cursor: boolean): Promise<void> {
+export async function beginRecording(
+  id: string,
+  format: "gif" | "mp4",
+  audio: RecordAudio,
+  cursor: boolean,
+  lockWindow?: boolean,
+): Promise<void> {
   if (!isTauri()) return;
-  await call("begin_recording", { format, audio, cursor });
+  await call("begin_recording", { id: id || undefined, format, audio, cursor, lockWindow });
 }
 
-export async function setRecordingPaused(paused: boolean): Promise<void> {
+export async function setRecordingPaused(id: string, paused: boolean): Promise<void> {
   if (!isTauri()) return;
-  await call("set_recording_paused", { paused });
+  await call("set_recording_paused", { id: id || undefined, paused });
 }
 
 export type RecordingState = {
+  id?: string;
   running: boolean;
   paused: boolean;
+  autoPaused?: boolean;
   done: boolean;
   ready: boolean;
   audioSupported?: boolean;
+  hasWindow?: boolean;
+  windowId?: number | null;
+  targetKind?: "window" | "region";
+  windowTitle?: string;
   elapsedMs: number;
   limitMs: number;
   width: number;
@@ -874,13 +926,49 @@ export type RecordingState = {
   message?: string;
 };
 
-export async function recordingStatus(): Promise<RecordingState> {
-  if (!isTauri()) return { running: false, paused: false, done: false, ready: true, audioSupported: false, elapsedMs: 0, limitMs: 3_600_000, width: 0, height: 0, frames: 0, message: "" };
-  return call("recording_status");
+export async function recordingStatus(id = ""): Promise<RecordingState> {
+  if (!isTauri()) {
+    const winTitle = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("win") ?? "" : "";
+    return {
+      id: id || "preview",
+      running: false,
+      paused: false,
+      autoPaused: false,
+      done: false,
+      ready: true,
+      audioSupported: false,
+      hasWindow: Boolean(winTitle),
+      windowId: winTitle ? 1 : null,
+      targetKind: winTitle ? "window" : "region",
+      windowTitle: winTitle,
+      elapsedMs: 0,
+      limitMs: 3_600_000,
+      width: winTitle ? 1280 : 0,
+      height: winTitle ? 800 : 0,
+      frames: 0,
+      message: "",
+    };
+  }
+  return call("recording_status", { id: id || undefined });
 }
 
-export async function stopRecording(): Promise<string> {
-  return call<string>("stop_recording");
+export async function selectRecordingWindow(
+  id: string,
+  target: { windowId: number; windowTitle: string; width: number; height: number } | null,
+): Promise<RecordingState | null> {
+  if (!isTauri()) return null;
+  return call<RecordingState>("select_recording_window", {
+    id: id || undefined,
+    windowId: target ? target.windowId : null,
+    windowTitle: target ? target.windowTitle : "",
+    width: target ? target.width : null,
+    height: target ? target.height : null,
+  });
+}
+
+export async function stopRecording(id = ""): Promise<string> {
+  if (!isTauri()) return "";
+  return call<string>("stop_recording", { id: id || undefined });
 }
 
 export async function storageDir(): Promise<string> {

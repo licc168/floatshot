@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PIN_GLOW, centeredOrigin, fittedSize, isDoubleClick, nextScale, pinFrameOrigin, pinFrameSize, pinGlowCssPx, pinWindowSize, resolveLiveTargetWindow } from "./pin.ts";
+import { LIVE_PIN_BAR_PX, PIN_GLOW, centeredOrigin, fittedSize, isDoubleClick, livePinTopCssPx, nextScale, pinFrameOrigin, pinFrameSize, pinGlowCssPx, pinWindowSize, resolveLiveTargetWindow } from "./pin.ts";
 
 test("fitted size keeps the aspect and stays inside the pin window", () => {
   const wide = fittedSize(800, 400, 420, 280);
@@ -52,6 +52,9 @@ test("glow margin sits outside the cut and does not scale", () => {
   assert.deepEqual(pinFrameSize(zoomed.w, zoomed.h), { w: 526 * 2 + PIN_GLOW * 2, h: 681 * 2 + PIN_GLOW * 2 });
   assert.equal(pinGlowCssPx(1), 22);
   assert.equal(pinGlowCssPx(2), 11);
+  assert.equal(LIVE_PIN_BAR_PX, 36);
+  assert.equal(livePinTopCssPx(1), 58);
+  assert.equal(livePinTopCssPx(2), 47);
 });
 
 test("zoom stays centered when the glow margin is part of the window", () => {

@@ -434,12 +434,27 @@ pub fn active_labels(state: &AppState) -> Vec<String> {
 
 /// Window rectangle centered on `center`, grown from the scale-1 cut.
 pub fn zoomed_frame(content_w: u32, content_h: u32, scale: f64, center_x: i32, center_y: i32, glow: i32) -> PinFrame {
+    zoomed_frame_with_top(content_w, content_h, scale, center_x, center_y, glow, 0)
+}
+
+/// Window rectangle centered on the picture (`pic_center`), with extra header height above it.
+pub fn zoomed_frame_with_top(
+    content_w: u32,
+    content_h: u32,
+    scale: f64,
+    pic_center_x: i32,
+    pic_center_y: i32,
+    glow: i32,
+    top_extra: i32,
+) -> PinFrame {
     let scale = if scale.is_finite() { scale.clamp(0.2, 4.0) } else { 1.0 };
-    let width = ((content_w.max(1) as f64) * scale).round().max(1.0) as i32 + glow.saturating_mul(2);
-    let height = ((content_h.max(1) as f64) * scale).round().max(1.0) as i32 + glow.saturating_mul(2);
+    let pic_w = ((content_w.max(1) as f64) * scale).round().max(1.0) as i32;
+    let pic_h = ((content_h.max(1) as f64) * scale).round().max(1.0) as i32;
+    let width = pic_w + glow.saturating_mul(2);
+    let height = pic_h + glow.saturating_mul(2) + top_extra;
     PinFrame {
-        x: center_x - width / 2,
-        y: center_y - height / 2,
+        x: pic_center_x - width / 2,
+        y: pic_center_y - pic_h / 2 - glow - top_extra,
         width,
         height,
     }
@@ -447,8 +462,19 @@ pub fn zoomed_frame(content_w: u32, content_h: u32, scale: f64, center_x: i32, c
 
 /// Aspect-ratio-locked resize frame anchored to the opposite corner or edge.
 pub fn resized_frame(drag: &ResizeDrag, cursor_x: i32, cursor_y: i32, glow: i32) -> (PinFrame, f64) {
+    resized_frame_with_top(drag, cursor_x, cursor_y, glow, 0)
+}
+
+/// Aspect-ratio-locked resize frame accounting for an extra header bar above the picture.
+pub fn resized_frame_with_top(
+    drag: &ResizeDrag,
+    cursor_x: i32,
+    cursor_y: i32,
+    glow: i32,
+    top_extra: i32,
+) -> (PinFrame, f64) {
     let pic_left = drag.start_frame.x + glow;
-    let pic_top = drag.start_frame.y + glow;
+    let pic_top = drag.start_frame.y + glow + top_extra;
     let pic_right = drag.start_frame.x + drag.start_frame.width - glow;
     let pic_bottom = drag.start_frame.y + drag.start_frame.height - glow;
     let start_w = (pic_right - pic_left).max(1) as f64;
@@ -502,9 +528,9 @@ pub fn resized_frame(drag: &ResizeDrag, cursor_x: i32, cursor_y: i32, glow: i32)
     (
         PinFrame {
             x: new_pic_left - glow,
-            y: new_pic_top - glow,
+            y: new_pic_top - glow - top_extra,
             width: new_w + glow.saturating_mul(2),
-            height: new_h + glow.saturating_mul(2),
+            height: new_h + glow.saturating_mul(2) + top_extra,
         },
         scale,
     )
@@ -538,9 +564,19 @@ pub fn begin_resize(
 }
 
 pub fn step_resize(state: &AppState, label: &str, cursor: (i32, i32), glow: i32) -> Option<(PinFrame, f64)> {
+    step_resize_with_top(state, label, cursor, glow, 0)
+}
+
+pub fn step_resize_with_top(
+    state: &AppState,
+    label: &str,
+    cursor: (i32, i32),
+    glow: i32,
+    top_extra: i32,
+) -> Option<(PinFrame, f64)> {
     let book = book(state);
     let drag = book.slots.get(label)?.resize?;
-    Some(resized_frame(&drag, cursor.0, cursor.1, glow))
+    Some(resized_frame_with_top(&drag, cursor.0, cursor.1, glow, top_extra))
 }
 
 pub fn end_resize(state: &AppState, label: &str) {
@@ -747,5 +783,52 @@ mod tests {
         // Clamps minimum scale so window doesn't collapse.
         let (_, tiny_scale) = resized_frame(&se_drag, 0, 0, glow);
         assert!((tiny_scale - 0.48).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoom_and_resize_with_top_preserve_picture_anchor() {
+        use super::{resized_frame_with_top, zoomed_frame_with_top, PinFrame, ResizeDir, ResizeDrag};
+        let glow = 22;
+        for top_extra in [36, 72] {
+            let zoomed = zoomed_frame_with_top(100, 50, 2.0, 200, 150, glow, top_extra);
+            let pic_w = zoomed.width - glow * 2;
+            let pic_h = zoomed.height - glow * 2 - top_extra;
+            assert_eq!((pic_w, pic_h), (200, 100));
+            assert_eq!(zoomed.x + zoomed.width / 2, 200);
+            assert_eq!(zoomed.y + glow + top_extra + pic_h / 2, 150);
+
+            let start = PinFrame {
+                x: 100 - glow,
+                y: 120 - glow - top_extra,
+                width: 200 + glow * 2,
+                height: 100 + glow * 2 + top_extra,
+            };
+            let se_drag = ResizeDrag {
+                dir: ResizeDir::SE,
+                start_frame: start,
+                start_cursor: (300, 220),
+                content_w: 200,
+                content_h: 100,
+            };
+            let (se_frame, se_scale) = resized_frame_with_top(&se_drag, 400, 270, glow, top_extra);
+            assert!((se_scale - 1.5).abs() < 1e-6);
+            assert_eq!(se_frame.x + glow, 100);
+            assert_eq!(se_frame.y + glow + top_extra, 120);
+            assert_eq!(se_frame.width - glow * 2, 300);
+            assert_eq!(se_frame.height - glow * 2 - top_extra, 150);
+
+            let nw_drag = ResizeDrag {
+                dir: ResizeDir::NW,
+                start_frame: start,
+                start_cursor: (100, 120),
+                content_w: 200,
+                content_h: 100,
+            };
+            let (nw_frame, nw_scale) = resized_frame_with_top(&nw_drag, 0, 70, glow, top_extra);
+            assert!((nw_scale - 1.5).abs() < 1e-6);
+            assert_eq!(nw_frame.x + nw_frame.width - glow, 300);
+            assert_eq!(nw_frame.y + nw_frame.height - glow, 220);
+            assert_eq!(nw_frame.y + glow + top_extra, 70);
+        }
     }
 }

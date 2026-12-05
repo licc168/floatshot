@@ -10,6 +10,8 @@ export const PIN_DOUBLE_CLICK_MS = 400;
 export const PIN_DOUBLE_CLICK_DIST = 8;
 /** Physical pixels of transparent margin around the cut. Must match PIN_GLOW in src-tauri/src/ui.rs. */
 export const PIN_GLOW = 22;
+/** CSS pixels reserved above a Live Pin for `.pin-live-bar` (30px bar + 6px gap). Must match LIVE_PIN_BAR_CSS_PX in src-tauri/src/ui.rs. */
+export const LIVE_PIN_BAR_PX = 36;
 
 export type Size = { w: number; h: number };
 export type Point = { x: number; y: number };
@@ -66,6 +68,11 @@ export function pinFrameOrigin(x: number, y: number, glow = PIN_GLOW): Point {
 export function pinGlowCssPx(devicePixelRatio = 1): number {
   const ratio = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   return PIN_GLOW / ratio;
+}
+
+/** CSS pixels from the top of a Live Pin window to the top edge of its live canvas. */
+export function livePinTopCssPx(devicePixelRatio = 1): number {
+  return pinGlowCssPx(devicePixelRatio) + LIVE_PIN_BAR_PX;
 }
 
 /** New top-left so the window stays centered when its size changes. */

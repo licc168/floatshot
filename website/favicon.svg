@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="fs-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="fs-card" x1="22" y1="18" x2="50" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#fs-bg)"/>
+  <path d="M19 15H15C13.895 15 13 15.895 13 17V21" stroke="rgba(255,255,255,0.88)" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M19 45H15C13.895 45 13 44.105 13 43V39" stroke="rgba(255,255,255,0.65)" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="21" y="20" width="30" height="24" rx="6" fill="url(#fs-card)"/>
+  <rect x="25" y="13.5" width="22" height="4.5" rx="2.25" fill="rgba(255,255,255,0.94)"/>
+  <circle cx="28" cy="15.75" r="1.15" fill="#10B981"/>
+  <path d="M31 36L41 26M41 26H34.5M41 26V32.5" stroke="#1D4ED8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

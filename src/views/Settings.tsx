@@ -118,6 +118,7 @@ export function SettingsView() {
 
   const modelChoices = draft.aiModel && !models.includes(draft.aiModel) ? [draft.aiModel, ...models] : models;
   const beautifyDefault = parseBeautifyConfig(draft.defaultBeautify);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
   return (
     <main className="settings">
@@ -135,7 +136,7 @@ export function SettingsView() {
             </svg>
           </span>
           <div className="home-brand-text">
-            <strong>Shotlet · {t("settings")}</strong>
+            <strong>FloatShot · {t("settings")}</strong>
           </div>
         </div>
         <div className="home-chrome">
@@ -171,33 +172,61 @@ export function SettingsView() {
           <section className="panel">
             <div className="pair">
               <label>{t("theme")}
-                <select value={draft.theme} onChange={(event) => { setDraft({ ...draft, theme: event.target.value }); setMessage(""); }}>
-                  <option value="auto">{t("auto")}</option>
-                  <option value="light">{t("light")}</option>
-                  <option value="dark">{t("dark")}</option>
-                </select>
+                <div className="seg-control" role="radiogroup" aria-label={t("theme")}>
+                  {(["auto", "light", "dark"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={draft.theme === mode ? "on" : ""}
+                      aria-pressed={draft.theme === mode}
+                      onClick={() => { setDraft({ ...draft, theme: mode }); setMessage(""); }}
+                    >
+                      {t(mode)}
+                    </button>
+                  ))}
+                </div>
               </label>
               <label>{t("language")}
-                <select value={draft.language} onChange={(event) => { setDraft({ ...draft, language: event.target.value }); setMessage(""); }}>
-                  <option value="auto">{t("auto")}</option>
-                  <option value="zh">简体中文</option>
-                  <option value="en">English</option>
-                </select>
+                <div className="seg-control" role="radiogroup" aria-label={t("language")}>
+                  {([
+                    ["auto", t("auto")],
+                    ["zh", "中文"],
+                    ["en", "EN"],
+                  ] as const).map(([code, label]) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className={draft.language === code ? "on" : ""}
+                      aria-pressed={draft.language === code}
+                      onClick={() => { setDraft({ ...draft, language: code }); setMessage(""); }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </label>
             </div>
           </section>
           <section className="panel">
             <h2>{t("hotkeys")}</h2>
             <div className="hotkeys">
-              {FIELDS.map((field) => (
-                <div className="hotkey" key={field}>
-                  <span>{labels[field]}</span>
-                  <button className={recording === field ? "on key" : "key"} onClick={() => setRecording(field)}>
-                    {recording === field ? t("press") : (shortcutLabel(draft[field]) || "—")}
-                  </button>
-                  <button className="ghost" onClick={() => { setDraft({ ...draft, [field]: "" }); setMessage(""); }}>{t("clear")}</button>
-                </div>
-              ))}
+              {FIELDS.map((field) => {
+                const value = shortcutLabel(draft[field]);
+                const isRecording = recording === field;
+                return (
+                  <div className="hotkey" key={field}>
+                    <span>{labels[field]}</span>
+                    <button
+                      type="button"
+                      className={isRecording ? "on key" : value ? "key" : "key empty"}
+                      onClick={() => setRecording(field)}
+                    >
+                      {isRecording ? t("press") : (value || t("unset"))}
+                    </button>
+                    <button type="button" className="ghost" onClick={() => { setDraft({ ...draft, [field]: "" }); setMessage(""); }}>{t("clear")}</button>
+                  </div>
+                );
+              })}
             </div>
           </section>
           <section className="panel">
@@ -244,12 +273,26 @@ export function SettingsView() {
               <input type="checkbox" checked={draft.previewCard} onChange={(event) => { setDraft({ ...draft, previewCard: event.target.checked }); setMessage(""); }} />
               <span>{t("previewCard")}</span>
             </label>
-            <select value={draft.previewCorner} disabled={!draft.previewCard} onChange={(event) => { setDraft({ ...draft, previewCorner: event.target.value }); setMessage(""); }}>
-              <option value="br">{t("cornerBR")}</option>
-              <option value="bl">{t("cornerBL")}</option>
-              <option value="tr">{t("cornerTR")}</option>
-              <option value="tl">{t("cornerTL")}</option>
-            </select>
+            <div className="corner-grid" role="radiogroup" aria-label={t("previewCorner")}>
+              {([
+                ["tl", "cornerTL"],
+                ["tr", "cornerTR"],
+                ["bl", "cornerBL"],
+                ["br", "cornerBR"],
+              ] as const).map(([corner, labelKey]) => (
+                <button
+                  key={corner}
+                  type="button"
+                  disabled={!draft.previewCard}
+                  className={draft.previewCorner === corner ? "corner-btn on" : "corner-btn"}
+                  aria-pressed={draft.previewCorner === corner}
+                  onClick={() => { setDraft({ ...draft, previewCorner: corner }); setMessage(""); }}
+                >
+                  <span className={`corner-mark ${corner}`} aria-hidden="true" />
+                  <span>{t(labelKey)}</span>
+                </button>
+              ))}
+            </div>
           </section>
           <section className="panel">
             <h2>{t("defaultBeautify")}</h2>
@@ -315,7 +358,9 @@ export function SettingsView() {
         </section>}
       </div>
       <footer className="savebar">
-        <span className={message ? "save-status" : "save-status muted"}>{message}</span>
+        <span className={message ? "save-status" : dirty ? "save-status dirty" : "save-status muted"}>
+          {message || (dirty ? t("unsaved") : "")}
+        </span>
         <button className="primary" onClick={() => {
           update(draft).then(() => setMessage(t("saved"))).catch((error: unknown) => {
             setMessage(error instanceof Error ? error.message : String(error));

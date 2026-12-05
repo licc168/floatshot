@@ -147,6 +147,7 @@ unsafe extern "C" {
         data: *mut c_void,
     ) -> i32;
     fn GetEventKind(event: *mut c_void) -> u32;
+    fn IsSecureEventInputEnabled() -> u8;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -162,6 +163,7 @@ unsafe extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
     fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     fn CGEventGetFlags(event: *mut c_void) -> u64;
+    fn CGPreflightListenEventAccess() -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -180,6 +182,53 @@ unsafe extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
+}
+
+static SECURE_INPUT_WARNED: AtomicBool = AtomicBool::new(false);
+static SECURE_INPUT_WATCHING: AtomicBool = AtomicBool::new(false);
+
+pub fn check_secure_input(app: &AppHandle) {
+    let active = unsafe { IsSecureEventInputEnabled() } != 0;
+    if active {
+        SECURE_INPUT_WARNED.store(true, Ordering::Relaxed);
+        commands::shortcut_log(
+            app,
+            "secure event input is enabled; macOS blocks CGEventTap keystrokes until cleared",
+        );
+        let en = crate::ui::read_settings(app)
+            .map(|s| s.language == "en")
+            .unwrap_or(false);
+        let msg = if en {
+            "macOS Secure Keyboard Entry is still stuck, blocking bare F1 (Ctrl+F1 and Cmd/Ctrl combos still work via fallback; Sleep/Wake or reboot restores bare F1)."
+        } else {
+            "系统「安全键盘输入」仍未释放，单键 F1 已被 macOS 屏蔽（Ctrl+F1 等组合键现已兜底可用；也可在设置中改用 Cmd/Ctrl 组合键，或执行「睡眠再唤醒 / 重启电脑」恢复单键 F1）。"
+        };
+        let _ = app.emit("capture-error", msg);
+        if !SECURE_INPUT_WATCHING.swap(true, Ordering::SeqCst) {
+            let app_clone = app.clone();
+            let _ = std::thread::Builder::new()
+                .name("shotlet-secure-input-watch".into())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        if unsafe { IsSecureEventInputEnabled() } == 0 {
+                            SECURE_INPUT_WATCHING.store(false, Ordering::SeqCst);
+                            SECURE_INPUT_WARNED.store(false, Ordering::Relaxed);
+                            commands::shortcut_log(
+                                &app_clone,
+                                "secure event input cleared; global shortcuts restored",
+                            );
+                            let _ = app_clone.emit("capture-error", "");
+                            schedule_apply(&app_clone, true);
+                            break;
+                        }
+                    }
+                });
+        }
+    } else if SECURE_INPUT_WARNED.swap(false, Ordering::Relaxed) {
+        commands::shortcut_log(app, "secure event input cleared; global shortcuts restored");
+        let _ = app.emit("capture-error", "");
+    }
 }
 
 pub fn schedule_apply(app: &AppHandle, fresh: bool) {
@@ -227,7 +276,9 @@ fn apply_now(app: AppHandle, fresh: bool) {
     clear_hotkeys(&mut state);
     state.tap_bindings = desired.clone();
 
-    let tap_ok = if state.tap_bindings.is_empty() {
+    let has_bindings = !state.tap_bindings.is_empty();
+    let mut secure_active = false;
+    let tap_ok = if !has_bindings {
         state.tap_wanted = false;
         set_tap_enabled(&state, false);
         commands::shortcut_log(&app, "no shortcuts configured");
@@ -235,10 +286,17 @@ fn apply_now(app: AppHandle, fresh: bool) {
     } else if ensure_tap(&mut state) {
         state.tap_wanted = true;
         set_tap_enabled(&state, true);
+        let ax = unsafe { AXIsProcessTrusted() } != 0;
+        let listen = unsafe { CGPreflightListenEventAccess() };
+        let secure = unsafe { IsSecureEventInputEnabled() } != 0;
+        secure_active = secure;
         let mode = if state.tap_active { "active" } else { "listen-only" };
         commands::shortcut_log(
             &app,
-            &format!("event tap active ({mode}), {} shortcuts", state.tap_bindings.len()),
+            &format!(
+                "event tap active ({mode}), {} shortcuts (ax={ax}, listen={listen}, secure_input={secure})",
+                state.tap_bindings.len()
+            ),
         );
         true
     } else {
@@ -247,46 +305,24 @@ fn apply_now(app: AppHandle, fresh: bool) {
     };
 
     if tap_ok {
+        if has_bindings && secure_active {
+            let (registered, _) = register_carbon_hotkeys(&app, &mut state, &desired);
+            commands::shortcut_log(
+                &app,
+                &format!("secure input active; armed {registered} carbon fallback hotkeys alongside tap"),
+            );
+        }
         // One real key must not reach both the tap and Carbon.
         state.attempt = 0;
         publish_tap(&state);
+        drop(state);
+        if has_bindings {
+            check_secure_input(&app);
+        }
         return;
     }
 
-    if let Err(error) = ensure_handler(&mut state) {
-        commands::shortcut_log(&app, &error);
-    }
-    let mut registered = 0usize;
-    let mut busy = Vec::new();
-    for binding in &desired {
-        let id = state.next_id;
-        state.next_id = state.next_id.wrapping_add(1).max(1);
-        let mut hotkey_ref = std::ptr::null_mut();
-        let status = unsafe {
-            RegisterEventHotKey(
-                binding.keycode,
-                binding.carbon_mods,
-                EventHotKeyId { signature: SIGNATURE, id },
-                GetApplicationEventTarget(),
-                0,
-                &mut hotkey_ref,
-            )
-        };
-        commands::shortcut_log(
-            &app,
-            &format!(
-                "carbon fallback {} key=0x{:02x} mods=0x{:x} status={status}",
-                binding.shortcut, binding.keycode, binding.carbon_mods
-            ),
-        );
-        if status == 0 && !hotkey_ref.is_null() {
-            state.hotkeys.push(hotkey_ref);
-            state.bindings.insert(id, binding.clone());
-            registered += 1;
-        } else if status == HOTKEY_EXISTS {
-            busy.push(binding.shortcut.to_string());
-        }
-    }
+    let (registered, busy) = register_carbon_hotkeys(&app, &mut state, &desired);
     let trusted = unsafe { AXIsProcessTrusted() } != 0;
     commands::shortcut_log(
         &app,
@@ -322,6 +358,48 @@ fn apply_now(app: AppHandle, fresh: bool) {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         schedule_apply(&app, false);
     });
+}
+
+fn register_carbon_hotkeys(
+    app: &AppHandle,
+    state: &mut MacState,
+    desired: &[Binding],
+) -> (usize, Vec<String>) {
+    if let Err(error) = ensure_handler(state) {
+        commands::shortcut_log(app, &error);
+    }
+    let mut registered = 0usize;
+    let mut busy = Vec::new();
+    for binding in desired {
+        let id = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1).max(1);
+        let mut hotkey_ref = std::ptr::null_mut();
+        let status = unsafe {
+            RegisterEventHotKey(
+                binding.keycode,
+                binding.carbon_mods,
+                EventHotKeyId { signature: SIGNATURE, id },
+                GetApplicationEventTarget(),
+                0,
+                &mut hotkey_ref,
+            )
+        };
+        commands::shortcut_log(
+            app,
+            &format!(
+                "carbon fallback {} key=0x{:02x} mods=0x{:x} status={status}",
+                binding.shortcut, binding.keycode, binding.carbon_mods
+            ),
+        );
+        if status == 0 && !hotkey_ref.is_null() {
+            state.hotkeys.push(hotkey_ref);
+            state.bindings.insert(id, binding.clone());
+            registered += 1;
+        } else if status == HOTKEY_EXISTS {
+            busy.push(binding.shortcut.to_string());
+        }
+    }
+    (registered, busy)
 }
 
 fn ensure_handler(state: &mut MacState) -> Result<(), String> {
@@ -417,8 +495,8 @@ fn prompt_accessibility(app: &AppHandle) {
     }
     let app = app.clone();
     app.dialog()
-        .message("F1 全局快捷键需要“辅助功能”权限。请在系统设置中允许 Shotlet，然后重新打开应用。")
-        .title("Shotlet 快捷键")
+        .message("F1 全局快捷键需要“辅助功能”权限。请在系统设置中允许 FloatShot，然后重新打开应用。")
+        .title("FloatShot 快捷键")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCustom("打开系统设置".into()))
         .show(move |ok| {
@@ -463,6 +541,9 @@ unsafe extern "C" fn carbon_handler(
         let Ok(tap) = TAP.read() else {
             return EVENT_NOT_HANDLED;
         };
+        if tap.tap_wanted && unsafe { IsSecureEventInputEnabled() } == 0 {
+            return EVENT_NOT_HANDLED;
+        }
         tap.carbon.get(&id).map(|shortcut| (tap.app.clone(), shortcut.clone()))
     };
     if let Some((Some(app), shortcut)) = found {
@@ -506,6 +587,9 @@ unsafe extern "C" fn tap_callback(
             .map(|binding| (tap.app.clone(), binding.shortcut, tap.tap_active))
     };
     if let Some((Some(app), shortcut, swallow)) = found {
+        if SECURE_INPUT_WARNED.swap(false, Ordering::Relaxed) {
+            let _ = app.emit("capture-error", "");
+        }
         commands::shortcut_log(&app, &format!("tap pressed {shortcut}"));
         commands::on_shortcut(&app, &shortcut, ShortcutState::Pressed);
         if swallow {

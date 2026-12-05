@@ -103,7 +103,7 @@ export function Annotator(props: Props) {
   const [mosaicMode, setMosaicMode] = useState<MosaicMode>("pixelate");
   const [mosaicShape, setMosaicShape] = useState<MosaicShape>("rect");
   const [ellipseHighlight, setEllipseHighlight] = useState(false);
-  const [watermark, setWatermark] = useState("Shotlet");
+  const [watermark, setWatermark] = useState("FloatShot");
   const [beautify, setBeautify] = useState<BeautifyConfig>(() => parseBeautifyConfig(settings.defaultBeautify));
   const [beautifyOpen, setBeautifyOpen] = useState(false);
   const [layers, setLayers] = useState<Layer[]>(() => parseLayers(props.initialDocument ?? "[]"));
@@ -596,7 +596,7 @@ export function Annotator(props: Props) {
     }
     if (tool === "watermark") {
       const without = layers.filter((layer) => layer.type !== "watermark");
-      push([...without, { id: uid(), type: "watermark", text: watermark || "Shotlet", color, size: fontSize }]);
+      push([...without, { id: uid(), type: "watermark", text: watermark || "FloatShot", color, size: fontSize }]);
       return;
     }
     const id = uid();

@@ -136,8 +136,8 @@ fn prompt_screen_recording(app: &AppHandle) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         app.dialog()
-            .message("没有屏幕录制权限，所以选区不会出现。请到系统设置中允许 Shotlet。用开发模式运行时，列表里的名字是 shotlet；如果开关已经打开，先关掉再打开，然后重新启动应用。")
-            .title("Shotlet 截图")
+            .message("没有屏幕录制权限，所以选区不会出现。请到系统设置中允许 FloatShot。用开发模式运行时，列表里的名字可能是 FloatShot 或 shotlet；如果开关已经打开，先关掉再打开，然后重新启动应用。")
+            .title("FloatShot 截图")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCustom("打开系统设置".into()))
             .show(move |ok| {
@@ -396,6 +396,8 @@ fn validate_shortcut(text: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn home_ready(app: AppHandle) {
     ui::reveal_home(&app);
+    #[cfg(target_os = "macos")]
+    crate::hotkey_mac::check_secure_input(&app);
 }
 
 #[tauri::command]
@@ -835,6 +837,20 @@ pub fn pin_live_set_all_workspaces(window: tauri::WebviewWindow, enabled: bool) 
         let _ = window.app_handle().emit_to(window.label(), "pin-live-state", payload);
     }
     Ok(info)
+}
+
+#[tauri::command(async)]
+pub fn list_open_windows() -> Vec<capture_session::WindowInfo> {
+    capture_session::list_open_windows()
+}
+
+#[tauri::command]
+pub fn pin_live_set_window(
+    window: tauri::WebviewWindow,
+    window_id: u64,
+    window_title: String,
+) -> Result<Option<pin_session::LivePinInfo>, String> {
+    ui::switch_live_pin_window(&window, window_id, window_title)
 }
 
 #[derive(serde::Deserialize)]
@@ -1497,6 +1513,7 @@ pub fn ffmpeg_available() -> bool {
     record_session::ffmpeg_available()
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub fn open_recording(
     app: AppHandle,
@@ -1510,7 +1527,13 @@ pub fn open_recording(
     bitmap_h: f64,
     point_w: f64,
     point_h: f64,
-) -> Result<(), String> {
+    window_id: Option<u64>,
+    window_title: Option<String>,
+    window_crop_x: Option<i32>,
+    window_crop_y: Option<i32>,
+    window_crop_w: Option<u32>,
+    window_crop_h: Option<u32>,
+) -> Result<String, String> {
     let (x, y, w, h) = capture_session::desktop_rect(
         screen_x.round() as i32,
         screen_y.round() as i32,
@@ -1523,56 +1546,142 @@ pub fn open_recording(
         point_w.round().max(0.0) as u32,
         point_h.round().max(0.0) as u32,
     );
-    let planned = record_session::place(&app.state::<AppState>(), f64::from(x), f64::from(y), f64::from(w), f64::from(h))?;
+    let window_crop = match (window_crop_w, window_crop_h) {
+        (Some(cw), Some(ch)) if cw > 0 && ch > 0 => {
+            Some((window_crop_x.unwrap_or(0), window_crop_y.unwrap_or(0), cw, ch))
+        }
+        _ => None,
+    };
+    let (planned, cascade) = record_session::place_target(
+        &app.state::<AppState>(),
+        f64::from(x),
+        f64::from(y),
+        f64::from(w),
+        f64::from(h),
+        window_id,
+        window_title.unwrap_or_default(),
+        window_crop,
+    )?;
+    let session_id = planned.id.clone();
+    let has_window = planned.window_id.is_some();
+    let border_id = session_id.clone();
+    let recorder_id = session_id.clone();
     match ui::on_main_wait_for(&app, std::time::Duration::from_secs(8), move |app| {
         ui::hide_overlay(app);
-        let _ = ui::open_record_border(app, planned.x, planned.y, planned.width, planned.height);
-        ui::open_recorder(app, planned.x, planned.y, planned.height)
+        if !has_window {
+            let _ = ui::open_record_border(app, &border_id, planned.x, planned.y, planned.width, planned.height);
+        }
+        ui::open_recorder(app, &recorder_id, planned.x, planned.y, planned.height, has_window, cascade)
     }) {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(())) => Ok(session_id),
         Ok(Err(error)) | Err(error) => {
-            record_session::clear_pending(&app.state::<AppState>());
-            ui::close_record_border(&app);
-            ui::close_recorder(&app);
+            record_session::clear_by_id(&app.state::<AppState>(), &session_id);
+            ui::close_record_border(&app, &session_id);
+            ui::close_recorder(&app, &session_id);
             Err(error)
         }
     }
 }
 
 #[tauri::command(async)]
-pub fn begin_recording(app: AppHandle, format: String, audio: String, cursor: bool) -> Result<(), String> {
-    let recorder = record_session::begin(&app.state::<AppState>(), &format, &audio, cursor)?;
-    record_session::store(&app.state::<AppState>(), recorder)?;
+pub fn begin_recording(
+    app: AppHandle,
+    id: Option<String>,
+    format: String,
+    audio: String,
+    cursor: bool,
+    lock_window: Option<bool>,
+) -> Result<(), String> {
+    let raw_id = id.unwrap_or_default();
+    let (resolved_id, used_window, area) = record_session::begin_by_id(
+        &app.state::<AppState>(),
+        &raw_id,
+        &format,
+        &audio,
+        cursor,
+        lock_window,
+    )?;
+    if !used_window {
+        let app_for_border = app.clone();
+        let border_id = resolved_id.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = ui::open_record_border(&app_for_border, &border_id, area.x, area.y, area.width, area.height);
+        });
+    } else {
+        let app_for_border = app.clone();
+        let border_id = resolved_id.clone();
+        let _ = app.run_on_main_thread(move || {
+            ui::close_record_border(&app_for_border, &border_id);
+        });
+    }
     Ok(())
 }
 
 #[tauri::command]
-pub fn set_recording_paused(state: State<AppState>, paused: bool) -> Result<(), String> {
-    record_session::set_paused(&state, paused)
+pub fn set_recording_paused(state: State<AppState>, id: Option<String>, paused: bool) -> Result<(), String> {
+    record_session::set_paused_by_id(&state, id.as_deref().unwrap_or(""), paused)
 }
 
 #[tauri::command]
-pub fn recording_status(state: State<AppState>) -> Result<RecordStatus, String> {
-    record_session::status(&state)
+pub fn recording_status(state: State<AppState>, id: Option<String>) -> Result<RecordStatus, String> {
+    record_session::status_by_id(&state, id.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
-pub async fn stop_recording(app: AppHandle) -> Result<String, String> {
-    let recorder = record_session::take(&app.state::<AppState>())?;
-    record_session::clear_pending(&app.state::<AppState>());
-    ui::close_record_border(&app);
+pub fn select_recording_window(
+    app: AppHandle,
+    id: Option<String>,
+    window_id: Option<u64>,
+    window_title: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<RecordStatus, String> {
+    let raw_id = id.unwrap_or_default();
+    let (status, region_box) = record_session::select_window_by_id(
+        &app.state::<AppState>(),
+        &raw_id,
+        window_id,
+        window_title.unwrap_or_default(),
+        width,
+        height,
+    )?;
+    let border_id = status.id.clone();
+    let show_border = status.window_id.is_none();
+    let app_for_border = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if show_border {
+            let _ = ui::open_record_border(&app_for_border, &border_id, region_box.x, region_box.y, region_box.width, region_box.height);
+        } else {
+            ui::close_record_border(&app_for_border, &border_id);
+        }
+    });
+    Ok(status)
+}
+
+pub async fn stop_recording_by_id(app: AppHandle, id: String) -> Result<String, String> {
+    let (recorder, resolved) = record_session::take_by_id(&app.state::<AppState>(), &id)?;
+    let close_id = resolved.unwrap_or(id);
+    ui::close_record_border(&app, &close_id);
     let Some(mut recorder) = recorder else {
-        ui::close_recorder(&app);
+        ui::close_recorder(&app, &close_id);
         return Ok(String::new());
     };
     let path = match tauri::async_runtime::spawn_blocking(move || record_session::finish(&mut recorder)).await.map_err(err)? {
         Ok(path) => path,
-        Err(error) => return Err(error),
+        Err(error) => {
+            ui::close_recorder(&app, &close_id);
+            return Err(error);
+        }
     };
-    ui::close_recorder(&app);
+    ui::close_recorder(&app, &close_id);
     let text = path.to_string_lossy().to_string();
     let _ = app.opener().open_path(text.clone(), None::<&str>);
     Ok(text)
+}
+
+#[tauri::command]
+pub async fn stop_recording(app: AppHandle, id: Option<String>) -> Result<String, String> {
+    stop_recording_by_id(app, id.unwrap_or_default()).await
 }
 
 #[tauri::command]

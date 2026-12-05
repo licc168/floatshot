@@ -1,5 +1,5 @@
 use gif::{Encoder, Frame, Repeat};
-use image::{imageops, RgbaImage};
+use image::{imageops, Rgba, RgbaImage};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::record_audio::AudioCapture;
 use crate::record_cursor::paint_cursor;
 use shotlet_capture::capture_rect;
+use shotlet_capture::live::{self, LiveCrop, LiveEvent, LiveStatus, LiveTarget};
 use shotlet_platform::{err, new_id};
 
 const LIMIT: Duration = Duration::from_secs(60 * 60);
@@ -21,10 +22,36 @@ pub fn limit_ms() -> u64 {
     LIMIT.as_millis() as u64
 }
 
+#[derive(Clone, Debug)]
+pub enum RecordTarget {
+    Region {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
+    Window {
+        id: u64,
+        crop: Option<LiveCrop>,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl RecordTarget {
+    fn dimensions(&self) -> (u32, u32) {
+        match *self {
+            Self::Region { width, height, .. } | Self::Window { width, height, .. } => (width, height),
+        }
+    }
+}
+
 pub struct Recorder {
     stop: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    auto_paused: Arc<AtomicBool>,
+    effective_pause: Arc<AtomicBool>,
     frames: Arc<AtomicU32>,
     elapsed: Arc<AtomicU64>,
     width: u32,
@@ -50,6 +77,10 @@ impl Recorder {
         self.pause.load(Ordering::Relaxed)
     }
 
+    pub fn is_auto_paused(&self) -> bool {
+        self.auto_paused.load(Ordering::Relaxed)
+    }
+
     pub fn is_done(&self) -> bool {
         self.thread.as_ref().is_none_or(|thread| thread.is_finished())
     }
@@ -64,7 +95,9 @@ impl Recorder {
 }
 
 pub fn set_paused(recorder: &Recorder, paused: bool) {
-    recorder.pause.store(paused, Ordering::Relaxed);
+    recorder.pause.store(paused, Ordering::Release);
+    let auto = recorder.auto_paused.load(Ordering::Acquire);
+    recorder.effective_pause.store(paused || auto, Ordering::Release);
 }
 
 pub fn cancel(recorder: &mut Recorder) {
@@ -150,34 +183,57 @@ pub fn start(
     audio: &str,
     cursor: bool,
 ) -> Result<Recorder, String> {
+    start_target(
+        RecordTarget::Region { x, y, width, height },
+        format,
+        audio,
+        cursor,
+    )
+}
+
+pub fn start_target(
+    target: RecordTarget,
+    format: &str,
+    audio: &str,
+    cursor: bool,
+) -> Result<Recorder, String> {
     let request = normalize_request(format, audio, cursor)?;
     if request.format == "mp4" && !ffmpeg_available() {
         return Err("没有找到 ffmpeg，请改用 GIF 或先安装 ffmpeg".into());
     }
+    if let RecordTarget::Window { id: 0, .. } = target {
+        return Err("无效的目标窗口".into());
+    }
     shotlet_capture::ensure_screen_capture()?;
-    let (width, height) = fit_size(width, height, request.format == "mp4")?;
+    let (raw_w, raw_h) = target.dimensions();
+    let (width, height) = fit_size(raw_w, raw_h, request.format == "mp4")?;
     let stop = Arc::new(AtomicBool::new(false));
     let cancelled = Arc::new(AtomicBool::new(false));
     let pause = Arc::new(AtomicBool::new(false));
+    let auto_paused = Arc::new(AtomicBool::new(false));
+    let effective_pause = Arc::new(AtomicBool::new(false));
     let frames = Arc::new(AtomicU32::new(0));
     let elapsed = Arc::new(AtomicU64::new(0));
     let message = Arc::new(Mutex::new(String::new()));
     let stop_thread = stop.clone();
     let cancelled_thread = cancelled.clone();
     let pause_thread = pause.clone();
+    let auto_paused_thread = auto_paused.clone();
+    let effective_pause_thread = effective_pause.clone();
     let frames_thread = frames.clone();
     let elapsed_thread = elapsed.clone();
     let message_thread = message.clone();
     let thread = thread::spawn(move || {
         let result = record_loop(
-            x,
-            y,
+            target,
             width,
             height,
             &request,
             &stop_thread,
             &cancelled_thread,
             &pause_thread,
+            &auto_paused_thread,
+            &effective_pause_thread,
             &frames_thread,
             &elapsed_thread,
             &message_thread,
@@ -193,6 +249,8 @@ pub fn start(
         stop,
         cancelled,
         pause,
+        auto_paused,
+        effective_pause,
         frames,
         elapsed,
         width,
@@ -229,26 +287,27 @@ fn output_dir() -> Result<PathBuf, String> {
 }
 
 fn record_loop(
-    x: i32,
-    y: i32,
+    target: RecordTarget,
     width: u32,
     height: u32,
     request: &Request,
     stop: &Arc<AtomicBool>,
     cancelled: &Arc<AtomicBool>,
     pause: &Arc<AtomicBool>,
+    auto_paused: &Arc<AtomicBool>,
+    effective_pause: &Arc<AtomicBool>,
     frames: &Arc<AtomicU32>,
     elapsed: &Arc<AtomicU64>,
     message: &Mutex<String>,
 ) -> Result<PathBuf, String> {
     let dir = output_dir()?;
     let id = new_id();
-    let captures = start_audio(request, &dir, &id, pause, message);
+    let captures = start_audio(request, &dir, &id, effective_pause, message);
     let expect_audio = !captures.is_empty();
     let video = if request.format == "mp4" {
-        record_mp4(&dir, &id, x, y, width, height, request.cursor, expect_audio, stop, pause, frames, elapsed, message, cancelled)
+        record_mp4(&dir, &id, &target, width, height, request.cursor, expect_audio, stop, pause, auto_paused, effective_pause, frames, elapsed, message, cancelled)
     } else {
-        record_gif(&dir, &id, x, y, width, height, request.cursor, stop, pause, frames, elapsed, message)
+        record_gif(&dir, &id, &target, width, height, request.cursor, stop, pause, auto_paused, effective_pause, frames, elapsed, message)
     };
     if cancelled.load(Ordering::Acquire) {
         if let Ok(path) = &video {
@@ -329,7 +388,9 @@ fn finish_audio(captures: Vec<AudioCapture>, message: &Mutex<String>) -> Vec<Pat
 struct Pace<'a> {
     interval: Duration,
     stop: &'a AtomicBool,
-    pause: &'a AtomicBool,
+    pause: &'a Arc<AtomicBool>,
+    auto_paused: &'a Arc<AtomicBool>,
+    effective_pause: &'a Arc<AtomicBool>,
     frames: &'a AtomicU32,
     elapsed: &'a AtomicU64,
     active: Duration,
@@ -346,7 +407,51 @@ fn fit_frame(frame: RgbaImage, width: u32, height: u32) -> RgbaImage {
     imageops::resize(&frame, width, height, imageops::FilterType::Triangle)
 }
 
-fn capture_until(
+pub(crate) fn fit_window_frame(frame: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    let fw = frame.width().max(1);
+    let fh = frame.height().max(1);
+    if fw == width && fh == height {
+        return frame.clone();
+    }
+    if fw >= width && fh >= height && fw <= width + 1 && fh <= height + 1 {
+        return imageops::crop_imm(frame, 0, 0, width, height).to_image();
+    }
+    let lhs = u64::from(fw) * u64::from(height);
+    let rhs = u64::from(fh) * u64::from(width);
+    if lhs.abs_diff(rhs) * 50 <= lhs.max(1) {
+        return imageops::resize(frame, width, height, imageops::FilterType::Triangle);
+    }
+    let scale = f64::min(f64::from(width) / f64::from(fw), f64::from(height) / f64::from(fh));
+    let sw = ((f64::from(fw) * scale).round() as u32).clamp(1, width);
+    let sh = ((f64::from(fh) * scale).round() as u32).clamp(1, height);
+    let resized = imageops::resize(frame, sw, sh, imageops::FilterType::Triangle);
+    let mut canvas = RgbaImage::from_pixel(width, height, Rgba([18, 18, 20, 255]));
+    let ox = i64::from((width - sw) / 2);
+    let oy = i64::from((height - sh) / 2);
+    imageops::overlay(&mut canvas, &resized, ox, oy);
+    canvas
+}
+
+fn capture_target_until(
+    target: &RecordTarget,
+    width: u32,
+    height: u32,
+    cursor: bool,
+    pace: &mut Pace<'_>,
+    message: &Mutex<String>,
+    write: impl FnMut(RgbaImage) -> Result<(), String>,
+) -> Result<(), String> {
+    match *target {
+        RecordTarget::Region { x, y, .. } => {
+            capture_region_until(x, y, width, height, cursor, pace, message, write)
+        }
+        RecordTarget::Window { id, crop, .. } => {
+            capture_window_until(id, crop, width, height, cursor, pace, write)
+        }
+    }
+}
+
+fn capture_region_until(
     x: i32,
     y: i32,
     width: u32,
@@ -360,7 +465,7 @@ fn capture_until(
         if pace.stop.load(Ordering::Acquire) || pace.active >= LIMIT {
             return Ok(());
         }
-        if pace.pause.load(Ordering::Relaxed) {
+        if pace.effective_pause.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(30));
             continue;
         }
@@ -391,6 +496,124 @@ fn capture_until(
     }
 }
 
+fn capture_window_until(
+    id: u64,
+    crop: Option<LiveCrop>,
+    width: u32,
+    height: u32,
+    cursor: bool,
+    pace: &mut Pace<'_>,
+    mut write: impl FnMut(RgbaImage) -> Result<(), String>,
+) -> Result<(), String> {
+    let fps = if pace.interval <= Duration::from_millis(45) { 30 } else { 10 };
+    let latest: Arc<Mutex<Option<Arc<RgbaImage>>>> = Arc::new(Mutex::new(None));
+    let source_closed = Arc::new(AtomicBool::new(false));
+    let latest_cb = Arc::clone(&latest);
+    let closed_cb = Arc::clone(&source_closed);
+    let auto_cb = Arc::new(AtomicBool::new(false));
+    let auto_flag = Arc::clone(&auto_cb);
+    let manual_pause = Arc::clone(pace.pause);
+    let effective_pause = Arc::clone(pace.effective_pause);
+    let stream = live::start_with_cursor(
+        LiveTarget::Window { id, crop },
+        fps,
+        cursor,
+        Arc::new({
+            let latest_cb = Arc::clone(&latest_cb);
+            let closed_cb = Arc::clone(&closed_cb);
+            let auto_flag = Arc::clone(&auto_flag);
+            move |event| match event {
+                LiveEvent::Frame(frame) => {
+                    if let Ok(mut slot) = latest_cb.lock() {
+                        *slot = Some(frame);
+                    }
+                }
+                LiveEvent::Status(LiveStatus::Minimized) => {
+                    auto_flag.store(true, Ordering::Release);
+                    effective_pause.store(true, Ordering::Release);
+                }
+                LiveEvent::Status(LiveStatus::Live) => {
+                    auto_flag.store(false, Ordering::Release);
+                    let manual = manual_pause.load(Ordering::Acquire);
+                    effective_pause.store(manual, Ordering::Release);
+                }
+                LiveEvent::Status(LiveStatus::Closed) => {
+                    closed_cb.store(true, Ordering::Release);
+                }
+            }
+        }),
+    )?;
+    let _stream_guard = stream;
+
+    let sync_auto = || {
+        let is_auto = auto_cb.load(Ordering::Acquire);
+        pace.auto_paused.store(is_auto, Ordering::Release);
+        pace.effective_pause
+            .store(is_auto || pace.pause.load(Ordering::Acquire), Ordering::Release);
+    };
+
+    let wait_start = Instant::now();
+    let mut waited_active = Duration::ZERO;
+    let mut last_step = Instant::now();
+    loop {
+        sync_auto();
+        if pace.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if source_closed.load(Ordering::Acquire) {
+            return Err("源窗口已关闭".into());
+        }
+        if latest.lock().ok().and_then(|slot| slot.as_ref().map(Arc::clone)).is_some() {
+            break;
+        }
+        let now = Instant::now();
+        let step = now.duration_since(last_step);
+        last_step = now;
+        if !pace.auto_paused.load(Ordering::Acquire) {
+            waited_active += step;
+            if waited_active >= Duration::from_millis(2500) || wait_start.elapsed() >= Duration::from_secs(30) {
+                return Err("没有采集到目标窗口画面".into());
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+
+    let mut cached_fit: Option<(Arc<RgbaImage>, RgbaImage)> = None;
+    loop {
+        sync_auto();
+        if pace.stop.load(Ordering::Acquire)
+            || source_closed.load(Ordering::Acquire)
+            || pace.active >= LIMIT
+        {
+            return Ok(());
+        }
+        if pace.effective_pause.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(30));
+            continue;
+        }
+        let started = Instant::now();
+        let frame_opt = latest.lock().ok().and_then(|slot| slot.as_ref().map(Arc::clone));
+        if let Some(frame) = frame_opt {
+            let fitted = match cached_fit.as_ref() {
+                Some((prev_src, prev_fit)) if Arc::ptr_eq(prev_src, &frame) => prev_fit.clone(),
+                _ => {
+                    let computed = fit_window_frame(&frame, width, height);
+                    cached_fit = Some((frame, computed.clone()));
+                    computed
+                }
+            };
+            write(fitted)?;
+            pace.frames.fetch_add(1, Ordering::Relaxed);
+            pace.active += pace.interval;
+            pace.elapsed.store(pace.active.as_millis() as u64, Ordering::Relaxed);
+        }
+        let spent = started.elapsed();
+        if spent < pace.interval {
+            thread::sleep(pace.interval - spent);
+        }
+    }
+}
+
 fn grab_frame(x: i32, y: i32, width: u32, height: u32, cursor: bool) -> Result<RgbaImage, String> {
     let mut shot = capture_rect(x, y, width, height)?;
     if cursor {
@@ -402,13 +625,14 @@ fn grab_frame(x: i32, y: i32, width: u32, height: u32, cursor: bool) -> Result<R
 fn record_gif(
     dir: &Path,
     id: &str,
-    x: i32,
-    y: i32,
+    target: &RecordTarget,
     width: u32,
     height: u32,
     cursor: bool,
     stop: &Arc<AtomicBool>,
     pause: &Arc<AtomicBool>,
+    auto_paused: &Arc<AtomicBool>,
+    effective_pause: &Arc<AtomicBool>,
     frames: &Arc<AtomicU32>,
     elapsed: &Arc<AtomicU64>,
     message: &Mutex<String>,
@@ -417,8 +641,18 @@ fn record_gif(
     let file = std::fs::File::create(&path).map_err(err)?;
     let mut encoder = Encoder::new(BufWriter::new(file), width as u16, height as u16, &[]).map_err(err)?;
     encoder.set_repeat(Repeat::Infinite).map_err(err)?;
-    let mut pace = Pace { interval: GIF_INTERVAL, stop, pause, frames, elapsed, active: Duration::ZERO, misses: 0 };
-    let written = capture_until(x, y, width, height, cursor, &mut pace, message, |frame| {
+    let mut pace = Pace {
+        interval: GIF_INTERVAL,
+        stop,
+        pause,
+        auto_paused,
+        effective_pause,
+        frames,
+        elapsed,
+        active: Duration::ZERO,
+        misses: 0,
+    };
+    let written = capture_target_until(target, width, height, cursor, &mut pace, message, |frame| {
         let frame = fit_frame(frame, width, height);
         let mut pixels = frame.into_raw();
         let mut gif_frame = Frame::from_rgba_speed(width as u16, height as u16, &mut pixels, 10);
@@ -445,14 +679,15 @@ struct Mp4Pipe {
 fn record_mp4(
     dir: &Path,
     id: &str,
-    x: i32,
-    y: i32,
+    target: &RecordTarget,
     width: u32,
     height: u32,
     cursor: bool,
     silent_name: bool,
     stop: &Arc<AtomicBool>,
     pause: &Arc<AtomicBool>,
+    auto_paused: &Arc<AtomicBool>,
+    effective_pause: &Arc<AtomicBool>,
     frames: &Arc<AtomicU32>,
     elapsed: &Arc<AtomicU64>,
     message: &Mutex<String>,
@@ -464,11 +699,21 @@ fn record_mp4(
         dir.join(format!("shotlet-{id}.mp4"))
     };
     let mut pipe: Option<Mp4Pipe> = None;
-    let mut pace = Pace { interval: MP4_INTERVAL, stop, pause, frames, elapsed, active: Duration::ZERO, misses: 0 };
-    let written = capture_until(x, y, width, height, cursor, &mut pace, message, |frame| {
+    let mut pace = Pace {
+        interval: MP4_INTERVAL,
+        stop,
+        pause,
+        auto_paused,
+        effective_pause,
+        frames,
+        elapsed,
+        active: Duration::ZERO,
+        misses: 0,
+    };
+    let written = capture_target_until(target, width, height, cursor, &mut pace, message, |frame| {
         if pipe.is_none() {
-            let enc_w = (frame.width() & !1).min(7680);
-            let enc_h = (frame.height() & !1).min(4320);
+            let enc_w = (width & !1).min(7680);
+            let enc_h = (height & !1).min(4320);
             if enc_w < 8 || enc_h < 8 {
                 return Err("录制选区太小".into());
             }
@@ -506,26 +751,50 @@ fn record_mp4(
     Ok(path)
 }
 
+fn supports_videotoolbox(ffmpeg: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        static VT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *VT.get_or_init(|| {
+            Command::new(ffmpeg)
+                .args(["-hide_banner", "-encoders"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains("h264_videotoolbox"))
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ffmpeg;
+        false
+    }
+}
+
 fn spawn_ffmpeg(path: &Path, width: u32, height: u32) -> Result<(Child, std::process::ChildStdin, JoinHandle<Vec<u8>>), String> {
     let ffmpeg = resolve_ffmpeg().ok_or_else(|| "没有找到 ffmpeg，请改用 GIF 或先安装 ffmpeg".to_string())?;
     let size = format!("{width}x{height}");
     let output = path.to_string_lossy().to_string();
+    let use_vt = cfg!(target_os = "macos") && width >= 160 && height >= 160 && supports_videotoolbox(&ffmpeg);
+    let mut args = vec![
+        "-y",
+        "-loglevel", "error",
+        "-f", "rawvideo",
+        "-pix_fmt", "rgba",
+        "-s", &size,
+        "-r", "30",
+        "-i", "-",
+        "-an",
+    ];
+    if use_vt {
+        args.extend(["-c:v", "h264_videotoolbox", "-q:v", "72", "-tag:v", "avc1", "-pix_fmt", "yuv420p", &output]);
+    } else {
+        args.extend(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", &output]);
+    }
     let mut child = Command::new(&ffmpeg)
-        .args([
-            "-y",
-            "-loglevel", "error",
-            "-f", "rawvideo",
-            "-pix_fmt", "rgba",
-            "-s", &size,
-            "-r", "30",
-            "-i", "-",
-            "-an",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-crf", "18",
-            "-pix_fmt", "yuv420p",
-            &output,
-        ])
+        .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -648,7 +917,7 @@ mod tests {
     use gif::Frame;
     use image::{Rgba, RgbaImage};
 
-    use super::{fit_frame, fit_size, normalize_request, GIF_INTERVAL, LIMIT, MP4_INTERVAL};
+    use super::{fit_frame, fit_size, fit_window_frame, normalize_request, GIF_INTERVAL, LIMIT, MP4_INTERVAL};
 
     #[test]
     fn gif_drops_audio_and_keeps_the_cursor_choice() {
@@ -709,5 +978,23 @@ mod tests {
         let mut pixels = fitted.into_raw();
         let frame = Frame::from_rgba_speed(400, 300, &mut pixels, 10);
         assert_eq!((frame.width, frame.height), (400, 300));
+    }
+
+    #[test]
+    fn fit_window_frame_handles_exact_retina_and_aspect_change() {
+        let exact = RgbaImage::from_pixel(400, 300, Rgba([1, 2, 3, 255]));
+        assert_eq!(fit_window_frame(&exact, 400, 300).dimensions(), (400, 300));
+
+        let retina = RgbaImage::from_pixel(800, 600, Rgba([10, 20, 30, 255]));
+        let scaled = fit_window_frame(&retina, 400, 300);
+        assert_eq!(scaled.dimensions(), (400, 300));
+        assert_eq!(scaled.get_pixel(0, 0).0, [10, 20, 30, 255]);
+
+        // Narrow tall resize inside a 400x300 target letterboxes onto dark background
+        let tall = RgbaImage::from_pixel(100, 300, Rgba([200, 50, 50, 255]));
+        let boxed = fit_window_frame(&tall, 400, 300);
+        assert_eq!(boxed.dimensions(), (400, 300));
+        assert_eq!(boxed.get_pixel(0, 150).0, [18, 18, 20, 255]);
+        assert_eq!(boxed.get_pixel(200, 150).0, [200, 50, 50, 255]);
     }
 }

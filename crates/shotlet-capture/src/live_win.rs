@@ -226,7 +226,7 @@ fn run_worker(
         let session = pool
             .CreateCaptureSession(&item)
             .map_err(|error| error.to_string())?;
-        let _ = session.SetIsCursorCaptureEnabled(false);
+        let _ = session.SetIsCursorCaptureEnabled(controls.capture_cursor());
         let _ = session.SetIsBorderRequired(false);
 
         let closed_controls = Arc::clone(&controls);
