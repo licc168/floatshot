@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="56 56 912 912" fill="none">
+  <defs>
+    <linearGradient id="fs-bg" x1="120" y1="84" x2="904" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="52%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="fs-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(808 820) rotate(-135) scale(640)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.46"/>
+      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0B132B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fs-bracket" x1="208" y1="228" x2="628" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="fs-card" x1="360" y1="356" x2="828" y2="756" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="72" y="72" width="880" height="880" rx="206" fill="url(#fs-bg)"/>
+  <rect x="72" y="72" width="880" height="880" rx="206" fill="url(#fs-glow)"/>
+  <rect x="77" y="77" width="870" height="870" rx="201" stroke="#60A5FA" stroke-opacity="0.42" stroke-width="10"/>
+
+  <rect x="208" y="228" width="420" height="412" rx="76" fill="#38BDF8" fill-opacity="0.14"/>
+  <path d="M 208 360 V 284 C 208 253 233 228 264 228 H 348" stroke="url(#fs-bracket)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 208 508 V 584 C 208 615 233 640 264 640 H 332" stroke="url(#fs-bracket)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 496 228 H 572 C 603 228 628 253 628 284 V 330" stroke="url(#fs-bracket)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="316" y="386" width="504" height="404" rx="94" fill="#020617" fill-opacity="0.52"/>
+
+  <rect x="372" y="266" width="400" height="68" rx="34" fill="#EFF6FF" fill-opacity="0.96"/>
+  <circle cx="424" cy="300" r="19" fill="#10B981"/>
+  <rect x="466" y="290" width="168" height="20" rx="10" fill="#2563EB" fill-opacity="0.45"/>
+
+  <rect x="340" y="356" width="488" height="400" rx="92" fill="url(#fs-card)"/>
+  <circle cx="436" cy="662" r="24" fill="#0EA5E9"/>
+  <path d="M 512 626 L 664 474 M 540 474 H 664 V 598" stroke="#1D4ED8" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

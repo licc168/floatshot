@@ -54,11 +54,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" \
-              --title "FloatShot ${TAG}" \
-              --notes $'Windows 安装包为 NSIS (.exe) 和 MSI。\nmacOS 包含 Apple Silicon (aarch64) 与 Intel (x64) 的 DMG。\n首次在 macOS 打开若提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：xattr -dr com.apple.quarantine /Applications/FloatShot.app'
-          fi
+          EXISTING_IDS=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate --jq ".[] | select(.tag_name == \"${TAG}\" or (.draft == true and .name == \"FloatShot ${TAG}\")) | .id")
+          for rel_id in $EXISTING_IDS; do
+            echo "Deleting existing release ${rel_id} for ${TAG}"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${rel_id}"
+          done
+          gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "FloatShot ${TAG}" \
+            --notes $'Windows 安装包为 NSIS (.exe) 和 MSI。\nmacOS 包含 Apple Silicon (aarch64) 与 Intel (x64) 的 DMG。\n首次在 macOS 打开若提示无法验证开发者，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或执行：xattr -dr com.apple.quarantine /Applications/FloatShot.app'
 
   publish:
     needs: setup

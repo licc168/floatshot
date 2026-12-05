@@ -14,6 +14,7 @@ import {
   pinFile,
   startCapture,
 } from "../api";
+import { BrandLogo } from "../components/BrandLogo";
 import { useI18n } from "../i18n";
 import { formatDisplayName, formatWhen } from "../lib/format";
 import { shortcutKeys } from "../lib/shortcut";
@@ -64,10 +65,7 @@ export function Home() {
       >
         <div className="home-brand">
           <span className="home-logo" aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-              <path d="M5.2 2.5H3.5a1 1 0 0 0-1 1v1.7M10.8 2.5h1.7a1 1 0 0 1 1 1v1.7M5.2 13.5H3.5a1 1 0 0 1-1-1v-1.7M10.8 13.5h1.7a1 1 0 0 0 1-1v-1.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              <rect x="5.5" y="5.5" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
+            <BrandLogo size={30} />
           </span>
           <div className="home-brand-text">
             <h1 className="home-app-name">FloatShot</h1>

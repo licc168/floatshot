@@ -398,16 +398,14 @@ h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted-foreground
   width: 30px;
   height: 30px;
   flex: none;
-  border-radius: 28%;
-  display: grid;
-  place-items: center;
-  background-color: color-mix(in oklch, var(--primary) var(--primary-solid), transparent);
-  color: var(--primary-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
   border: 0;
-  box-shadow:
-    inset 0 1px 0 var(--primary-rim),
-    inset 0 -1px 0 var(--primary-under),
-    0 1px 2px var(--glass-contact);
+  padding: 0;
+  box-shadow: none;
+  overflow: visible;
 }
 .home-brand-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .home-app-name,
