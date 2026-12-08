@@ -256,7 +256,7 @@ export function SettingsView() {
                     setUpdateInfo(info);
                     if (info.error) setUpdateMessage(info.error);
                     else if (info.available) setUpdateMessage(t("updateAvailable"));
-                    else setUpdateMessage(t("updateUpToDate"));
+                    else window.alert(t("updateUpToDate"));
                   })
                   .catch((error: unknown) => {
                     setUpdateMessage(error instanceof Error ? error.message : t("updateFailed"));

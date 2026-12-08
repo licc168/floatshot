@@ -126,7 +126,7 @@ export function Home() {
                     } else if (info.available) {
                       await openReleasePage();
                     } else {
-                      setMessage(t("updateUpToDate"));
+                      window.alert(t("updateUpToDate"));
                     }
                   } catch (error: unknown) {
                     setMessage(error instanceof Error ? error.message : t("updateFailed"));
