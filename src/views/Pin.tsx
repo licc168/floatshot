@@ -385,6 +385,12 @@ export function Pin() {
         "--pin-top": `${liveMode ? glow + LIVE_PIN_BAR_PX : glow}px`,
       } as CSSProperties}
       onPointerDown={onPointerDown}
+      onPointerEnter={() => {
+        // Refresh the window list when the pointer enters; the bar itself is click-through while hidden.
+        if (liveMode && isTauri()) {
+          void listOpenWindows().then((list) => setOpenWindows(list)).catch(() => undefined);
+        }
+      }}
       onDoubleClick={(event) => {
         if (!painted) return;
         if ((event.target as HTMLElement).closest(".pin-resize, .pin-live-bar, .pin-menu, button, select, input, label")) return;
@@ -412,14 +418,7 @@ export function Pin() {
         />
       ))}
       {liveMode && painted && (
-        <div
-          className="pin-live-bar"
-          onPointerEnter={() => {
-            if (isTauri()) {
-              void listOpenWindows().then((list) => setOpenWindows(list)).catch(() => undefined);
-            }
-          }}
-        >
+        <div className="pin-live-bar">
           <span className={`pin-live-badge status-${liveStatus}`} title={liveInfo?.title || undefined}>
             <i className="pin-live-dot" />
             {liveStatusLabel}

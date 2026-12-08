@@ -191,6 +191,18 @@ const copy = {
   selectedCount: ["已选 %s 项", "%s selected"],
   clearSearch: ["清空搜索", "Clear search"],
   details: ["详情", "Details"],
+  about: ["关于", "About"],
+  currentVersion: ["当前版本", "Current version"],
+  latestVersion: ["最新版本", "Latest version"],
+  updateAvailable: ["有新版本可下载", "Update available"],
+  updateUpToDate: ["已是最新版本", "You are up to date"],
+  checkUpdate: ["检查更新", "Check for updates"],
+  checkingUpdate: ["正在检查", "Checking"],
+  downloadUpdate: ["下载更新", "Download update"],
+  downloadingUpdate: ["正在下载", "Downloading"],
+  updateReady: ["已下载，正在打开安装包", "Downloaded — opening installer"],
+  updateFailed: ["更新失败", "Update failed"],
+  openReleasePage: ["打开发布页", "Open releases"],
 } as const;
 
 export type CopyKey = keyof typeof copy;

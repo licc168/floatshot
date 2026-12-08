@@ -10,6 +10,7 @@ mod preview_buffer;
 mod ai;
 mod commands;
 mod ui;
+mod update;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -126,6 +127,10 @@ pub fn run() {
             commands::stop_recording,
             commands::storage_dir,
             commands::reveal_path,
+            update::app_version,
+            update::check_for_update,
+            update::download_update,
+            update::open_release_page,
         ])
         .setup(|app| {
             let data = app.path().app_data_dir().unwrap_or_else(|_| {

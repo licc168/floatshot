@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import { closeCurrentWindow, dragCurrentWindow, listAiModels, minimizeCurrentWindow, pickDirectory, previewWindowTheme, revealPath, storageDir, testAi } from "../api";
+import { appVersion, checkForUpdate, closeCurrentWindow, downloadUpdate, dragCurrentWindow, listAiModels, minimizeCurrentWindow, openReleasePage, pickDirectory, previewWindowTheme, revealPath, storageDir, testAi, type UpdateCheck } from "../api";
 import { parseBeautifyConfig } from "../editor/beautify";
 import { BrandLogo } from "../components/BrandLogo";
 import { useI18n } from "../i18n";
@@ -28,11 +28,17 @@ export function SettingsView() {
   const [testing, setTesting] = useState(false);
   const [aiMessage, setAiMessage] = useState("");
   const [tab, setTab] = useState<"general" | "capture" | "ai">("general");
+  const [version, setVersion] = useState("");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheck | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
 
   useEffect(() => setDraft(settings), [settings]);
   useEffect(() => { storageDir().then(setFolder).catch(() => setFolder("")); }, []);
+  useEffect(() => { appVersion().then(setVersion).catch(() => setVersion("")); }, []);
   useLayoutEffect(() => {
     const resolved = draft.theme === "light" || draft.theme === "dark"
       ? draft.theme
@@ -234,6 +240,60 @@ export function SettingsView() {
               <button onClick={() => void revealPath(draft.storageDir.trim() || folder)}>{t("openFolder")}</button>
             </div>
           </section>
+
+        <section className="panel">
+          <h2>{t("about")}</h2>
+          <p className="muted">{t("currentVersion")} · {version || "—"}{updateInfo?.latest ? `  ·  ${t("latestVersion")} ${updateInfo.latest}` : ""}</p>
+          <div className="update-row">
+            <button
+              type="button"
+              disabled={checkingUpdate || downloadingUpdate}
+              onClick={() => {
+                setCheckingUpdate(true);
+                setUpdateMessage("");
+                checkForUpdate()
+                  .then((info) => {
+                    setUpdateInfo(info);
+                    if (info.error) setUpdateMessage(info.error);
+                    else if (info.available) setUpdateMessage(t("updateAvailable"));
+                    else setUpdateMessage(t("updateUpToDate"));
+                  })
+                  .catch((error: unknown) => {
+                    setUpdateMessage(error instanceof Error ? error.message : t("updateFailed"));
+                  })
+                  .finally(() => setCheckingUpdate(false));
+              }}
+            >{checkingUpdate ? t("checkingUpdate") : t("checkUpdate")}</button>
+            {updateInfo?.available && (
+              <button
+                type="button"
+                className="primary"
+                disabled={downloadingUpdate}
+                onClick={() => {
+                  setDownloadingUpdate(true);
+                  setUpdateMessage(t("downloadingUpdate"));
+                  const run = async () => {
+                    try {
+                      if (updateInfo.downloadUrl) {
+                        await downloadUpdate(updateInfo.downloadUrl, updateInfo.assetName ?? undefined);
+                        setUpdateMessage(t("updateReady"));
+                      } else {
+                        await openReleasePage();
+                      }
+                    } catch (error: unknown) {
+                      setUpdateMessage(error instanceof Error ? error.message : t("updateFailed"));
+                    } finally {
+                      setDownloadingUpdate(false);
+                    }
+                  };
+                  void run();
+                }}
+              >{downloadingUpdate ? t("downloadingUpdate") : t("downloadUpdate")}</button>
+            )}
+            <button type="button" className="ghost" onClick={() => void openReleasePage()}>{t("openReleasePage")}</button>
+          </div>
+          {updateMessage && <p className={updateInfo?.available ? "update-status ready" : "update-status"}>{updateMessage}</p>}
+        </section>
         </>}
         {tab === "capture" && <>
           <section className="panel">

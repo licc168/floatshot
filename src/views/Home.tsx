@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import {
   closeCurrentWindow,
   copyFile,
@@ -13,6 +13,10 @@ import {
   pinClipboard,
   pinFile,
   startCapture,
+  checkForUpdate,
+  downloadUpdate,
+  openReleasePage,
+  type UpdateCheck,
 } from "../api";
 import { BrandLogo } from "../components/BrandLogo";
 import { useI18n } from "../i18n";
@@ -26,6 +30,8 @@ export function Home() {
   const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [update, setUpdate] = useState<UpdateCheck | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     let cancel = false;
@@ -52,6 +58,19 @@ export function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancel = false;
+    const timer = window.setTimeout(() => {
+      checkForUpdate()
+        .then((info) => { if (!cancel && info.available) setUpdate(info); })
+        .catch(() => undefined);
+    }, 1200);
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   const captureKeys = shortcutKeys(settings.captureShortcut);
   const pinKeys = shortcutKeys(settings.pinShortcut);
 
@@ -74,6 +93,56 @@ export function Home() {
         </div>
         <div className="home-chrome">
           <nav className="home-nav">
+            {/* PREVIEW: always show update icon left of History; restore available-only after confirm */}
+            <button
+              type="button"
+              className={updating ? "update-btn busy" : update?.available ? "update-btn" : "update-btn muted"}
+              title={
+                update?.available && update.latest
+                  ? `${t("updateAvailable")} v${update.latest}`
+                  : update?.available
+                    ? t("updateAvailable")
+                    : t("checkUpdate")
+              }
+              aria-label={update?.available ? t("downloadUpdate") : t("checkUpdate")}
+              disabled={updating}
+              onClick={() => {
+                setUpdating(true);
+                const run = async () => {
+                  try {
+                    if (update?.available && update.downloadUrl) {
+                      await downloadUpdate(update.downloadUrl, update.assetName ?? undefined);
+                      setMessage(t("updateReady"));
+                      return;
+                    }
+                    if (update?.available) {
+                      await openReleasePage();
+                      return;
+                    }
+                    const info = await checkForUpdate();
+                    setUpdate(info);
+                    if (info.available && info.downloadUrl) {
+                      setMessage(info.latest ? `${t("updateAvailable")} v${info.latest}` : t("updateAvailable"));
+                    } else if (info.available) {
+                      await openReleasePage();
+                    } else {
+                      setMessage(t("updateUpToDate"));
+                    }
+                  } catch (error: unknown) {
+                    setMessage(error instanceof Error ? error.message : t("updateFailed"));
+                  } finally {
+                    setUpdating(false);
+                  }
+                };
+                void run();
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.1" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M8 4.2v5.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                <path d="M5.4 7.8L8 10.5l2.6-2.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
             <button type="button" className="nav-pill" onClick={() => void openHistory()}>
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.4" />

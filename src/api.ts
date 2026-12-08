@@ -971,6 +971,55 @@ export async function stopRecording(id = ""): Promise<string> {
   return call<string>("stop_recording", { id: id || undefined });
 }
 
+
+export type UpdateCheck = {
+  current: string;
+  latest: string | null;
+  available: boolean;
+  downloadUrl: string | null;
+  releaseUrl: string | null;
+  assetName: string | null;
+  error: string | null;
+};
+
+export type DownloadUpdateResult = {
+  path: string;
+  opened: boolean;
+};
+
+export async function appVersion(): Promise<string> {
+  if (!isTauri()) return "0.0.0";
+  return call<string>("app_version");
+}
+
+export async function checkForUpdate(): Promise<UpdateCheck> {
+  if (!isTauri()) {
+    return {
+      current: "0.0.0",
+      latest: null,
+      available: false,
+      downloadUrl: null,
+      releaseUrl: "https://github.com/licc168/floatshot/releases/latest",
+      assetName: null,
+      error: null,
+    };
+  }
+  return call<UpdateCheck>("check_for_update");
+}
+
+export async function downloadUpdate(url: string, fileName?: string): Promise<DownloadUpdateResult> {
+  if (!isTauri()) throw new Error("not in app");
+  return call<DownloadUpdateResult>("download_update", { url, fileName: fileName ?? null });
+}
+
+export async function openReleasePage(): Promise<void> {
+  if (!isTauri()) {
+    window.open("https://github.com/licc168/floatshot/releases/latest", "_blank");
+    return;
+  }
+  await call("open_release_page");
+}
+
 export async function storageDir(): Promise<string> {
   if (!isTauri()) return "浏览器本地";
   return call<string>("storage_dir");
