@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clampRect, fromCenter, hexToRgbString, isDragGlitch, normalize, nudgeRectSize, panRect, square } from "./selection.ts";
+import { clampRect, fromCenter, hexToRgbString, isDragGlitch, normalize, nudgeRectSize, panRect, snapRect, square } from "./selection.ts";
 
 test("normalize keeps a drag that moves up-left", () => {
   const rect = normalize(80, 60, 20, 10);
@@ -51,4 +51,21 @@ test("nudgeRectSize adjusts dimensions within bounds and minSize", () => {
 test("hexToRgbString converts hex colors to rgb()", () => {
   assert.equal(hexToRgbString("#ff3b30"), "rgb(255, 59, 48)");
   assert.equal(hexToRgbString("#000000"), "rgb(0, 0, 0)");
+});
+
+test("snapRect aligns fractional coordinates to integer pixels inside bounds", () => {
+  const bounds = { x: 0, y: 0, w: 1920, h: 1080 };
+  assert.deepEqual(
+    snapRect({ x: 540.48, y: 425.52, w: 720.63, h: 392.71 }, bounds),
+    { x: 540, y: 426, w: 721, h: 393 },
+  );
+  assert.deepEqual(
+    snapRect({ x: 1919.6, y: 1079.6, w: 0.4, h: 0.4 }, bounds),
+    { x: 1919, y: 1079, w: 1, h: 1 },
+  );
+  assert.deepEqual(
+    snapRect({ x: -2.4, y: -1.6, w: 100.3, h: 50.6 }, bounds),
+    { x: 0, y: 0, w: 100, h: 51 },
+  );
+  assert.deepEqual(snapRect({ x: 10.4, y: 20.6, w: 0, h: 0 }, bounds), { x: 10, y: 21, w: 0, h: 0 });
 });

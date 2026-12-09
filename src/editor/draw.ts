@@ -1,6 +1,6 @@
 import { renderBeautifyCanvas, type BeautifyConfig } from "./beautify.ts";
 import type { Layer, Point } from "./model.ts";
-import type { Rect } from "../lib/selection.ts";
+import { snapRect, type Rect } from "../lib/selection.ts";
 
 let sampleScratch: HTMLCanvasElement | null = null;
 let blitScratch: HTMLCanvasElement | null = null;
@@ -19,14 +19,32 @@ function getScratch(slot: "sample" | "blit" | "blur", width: number, height: num
   return canvas;
 }
 
+function sourceBounds(image: CanvasImageSource): Rect | undefined {
+  if ("naturalWidth" in image && "naturalHeight" in image && image.naturalWidth > 0 && image.naturalHeight > 0) {
+    return { x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight };
+  }
+  if (
+    "width" in image
+    && "height" in image
+    && typeof image.width === "number"
+    && typeof image.height === "number"
+    && image.width > 0
+    && image.height > 0
+  ) {
+    return { x: 0, y: 0, w: image.width, h: image.height };
+  }
+  return undefined;
+}
+
 export function renderScene(
   ctx: CanvasRenderingContext2D,
   image: CanvasImageSource,
-  selection: Rect,
+  rawSelection: Rect,
   layers: Layer[],
   viewScale: number,
   paintBase = true,
 ) {
+  const selection = snapRect(rawSelection, sourceBounds(image));
   const width = Math.max(1, Math.round(selection.w * viewScale));
   const height = Math.max(1, Math.round(selection.h * viewScale));
   ctx.canvas.width = width;
@@ -35,7 +53,7 @@ export function renderScene(
   ctx.clearRect(0, 0, selection.w, selection.h);
   // The live preview leaves the photo on the <img> under this canvas.
   // Drawing it again resamples the selection and looks softer than that photo.
-  if (paintBase) paintPhoto(ctx, image, selection);
+  if (paintBase) paintPhoto(ctx, image, selection, width, height);
 
   const mosaics = layers.filter((layer): layer is Extract<Layer, { type: "mosaic" }> => layer.type === "mosaic");
   const pixelMosaics = mosaics.filter((layer) => (layer.mode ?? "pixelate") === "pixelate");
@@ -116,10 +134,20 @@ function paintDeviceText(
   ctx.restore();
 }
 
-function paintPhoto(ctx: CanvasRenderingContext2D, image: CanvasImageSource, selection: Rect) {
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(image, selection.x, selection.y, selection.w, selection.h, 0, 0, selection.w, selection.h);
+function paintPhoto(
+  ctx: CanvasRenderingContext2D,
+  image: CanvasImageSource,
+  selection: Rect,
+  destW: number,
+  destH: number,
+) {
+  const exact = destW === selection.w && destH === selection.h;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = !exact;
+  if (!exact) ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, selection.x, selection.y, selection.w, selection.h, 0, 0, destW, destH);
+  ctx.restore();
 }
 
 function paintMarks(ctx: CanvasRenderingContext2D, layers: Layer[], selection: Rect, viewScale: number) {
@@ -148,7 +176,7 @@ function sampleBasePhoto(
   if (!sample) return new ImageData(width, height);
   sample.setTransform(viewScale, 0, 0, viewScale, 0, 0);
   sample.clearRect(0, 0, selection.w, selection.h);
-  paintPhoto(sample, image, selection);
+  paintPhoto(sample, image, selection, width, height);
   return sample.getImageData(0, 0, width, height);
 }
 
@@ -227,7 +255,7 @@ function drawBlurMosaic(
   bctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
   bctx.clearRect(0, 0, selection.w, selection.h);
   bctx.filter = `blur(${blurPx}px)`;
-  paintPhoto(bctx, image, selection);
+  paintPhoto(bctx, image, selection, width, height);
   bctx.restore();
 
   ctx.save();
@@ -422,7 +450,12 @@ export function previewScale(selectionW: number, selectionH: number, cssW: numbe
   if (!(selectionW > 0) || !(selectionH > 0)) return 1;
   const ratio = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   if (!(cssW > 0) || !(cssH > 0)) return 1;
-  const fit = Math.min((cssW * ratio) / selectionW, (cssH * ratio) / selectionH);
+  const targetW = cssW * ratio;
+  const targetH = cssH * ratio;
+  if (Math.round(targetW) >= Math.round(selectionW) && Math.round(targetH) >= Math.round(selectionH)) {
+    return 1;
+  }
+  const fit = Math.min(targetW / selectionW, targetH / selectionH);
   if (!Number.isFinite(fit) || fit <= 0) return 1;
   return Math.min(1, fit);
 }

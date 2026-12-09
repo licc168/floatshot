@@ -67,10 +67,10 @@ export function parseBeautifyConfig(raw?: string): BeautifyConfig {
 }
 
 export function beautifyMetrics(selW: number, selH: number, config: BeautifyConfig, scale = 1) {
-  const headerH = config.enabled && config.showHeader ? BEAUTIFY_HEADER_HEIGHT * scale : 0;
-  const padding = config.enabled ? Math.max(0, config.padding) * scale : 0;
-  const cardW = Math.max(1, selW);
-  const cardH = Math.max(1, selH + headerH);
+  const headerH = config.enabled && config.showHeader ? Math.round(BEAUTIFY_HEADER_HEIGHT * scale) : 0;
+  const padding = config.enabled ? Math.round(Math.max(0, config.padding) * scale) : 0;
+  const cardW = Math.max(1, Math.round(selW));
+  const cardH = Math.max(1, Math.round(selH + headerH));
   const corner = config.enabled
     ? Math.max(0, Math.min(config.cornerRadius * scale, Math.min(cardW, cardH) * 0.5))
     : 0;
@@ -178,6 +178,7 @@ export function renderBeautifyCanvas(
     });
   }
 
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(content, m.contentX, m.contentY);
   ctx.restore();
 

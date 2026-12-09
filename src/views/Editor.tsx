@@ -4,7 +4,7 @@ import { Annotator } from "../editor/Annotator";
 import { rotateLayer, type Layer } from "../editor/model";
 import { useI18n } from "../i18n";
 import { formatFilename } from "../lib/filename";
-import type { Rect } from "../lib/selection";
+import { snapRect, type Rect } from "../lib/selection";
 
 export function Editor() {
   const { t, settings } = useI18n();
@@ -109,12 +109,14 @@ export function Editor() {
 }
 
 function cropImage(image: HTMLImageElement, rect: Rect): Promise<HTMLImageElement> {
+  const snapped = snapRect(rect, { x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight });
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(rect.w));
-  canvas.height = Math.max(1, Math.round(rect.h));
+  canvas.width = Math.max(1, snapped.w);
+  canvas.height = Math.max(1, snapped.h);
   const ctx = canvas.getContext("2d");
   if (!ctx) return Promise.reject(new Error("canvas"));
-  ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h, 0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, snapped.x, snapped.y, snapped.w, snapped.h, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) => {
     const next = new Image();
     next.onload = () => resolve(next);

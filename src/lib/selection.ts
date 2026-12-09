@@ -24,6 +24,24 @@ export function clampRect(rect: Rect, bounds: Rect): Rect {
   return { x, y, w, h };
 }
 
+/** Snap a rectangle to integer pixel boundaries so canvas crops stay 1:1 without subpixel resampling. */
+export function snapRect(rect: Rect, bounds?: Rect): Rect {
+  const x0 = Math.round(rect.x);
+  const y0 = Math.round(rect.y);
+  const w0 = Math.max(0, Math.round(rect.w));
+  const h0 = Math.max(0, Math.round(rect.h));
+  if (!bounds) return { x: x0, y: y0, w: w0, h: h0 };
+  const bx = Math.round(bounds.x);
+  const by = Math.round(bounds.y);
+  const bw = Math.max(0, Math.round(bounds.w));
+  const bh = Math.max(0, Math.round(bounds.h));
+  const w = rect.w > 0 && bw > 0 ? Math.max(1, Math.min(w0 || 1, bw)) : Math.min(w0, bw);
+  const h = rect.h > 0 && bh > 0 ? Math.max(1, Math.min(h0 || 1, bh)) : Math.min(h0, bh);
+  const x = Math.min(Math.max(x0, bx), bx + bw - w);
+  const y = Math.min(Math.max(y0, by), by + bh - h);
+  return { x, y, w, h };
+}
+
 export function contains(rect: Rect, x: number, y: number, pad = 0): boolean {
   return x >= rect.x - pad && y >= rect.y - pad && x <= rect.x + rect.w + pad && y <= rect.y + rect.h + pad;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isDoubleClick } from "../lib/pin";
-import { clampRect, contains, isDragGlitch, normalize, nudgeRectSize, square, type Rect } from "../lib/selection";
+import { contains, isDragGlitch, normalize, nudgeRectSize, snapRect, square, type Rect } from "../lib/selection";
 import { useI18n } from "../i18n";
 import { ocrLines, ocrPng, tracePage, translateEnglishToChinese, type ShotImage } from "../api";
 import { hasChinese, parseNumberedTranslation, plainTranslation, replacementLayers, runInOrder, type LineBox } from "./replaceText";
@@ -511,8 +511,9 @@ export function Annotator(props: Props) {
     }
     const point = toImage(event);
     if (cropping) {
-      drag.current = { kind: "crop", start: point, last: point, origin: null, box: null };
-      setCrop(normalize(point.x, point.y, point.x, point.y));
+      const start = { x: Math.round(point.x), y: Math.round(point.y) };
+      drag.current = { kind: "crop", start, last: point, origin: null, box: null };
+      setCrop(normalize(start.x, start.y, start.x, start.y));
       return;
     }
     const handle = selected ? handleAt(point) : null;
@@ -622,7 +623,12 @@ export function Annotator(props: Props) {
     current.last = raw;
     const point = raw;
     if (current.kind === "crop") {
-      const next = event.shiftKey ? square(current.start.x, current.start.y, point.x, point.y) : normalize(current.start.x, current.start.y, point.x, point.y);
+      const bounds = { x: 0, y: 0, w: props.image.naturalWidth, h: props.image.naturalHeight };
+      const sx = Math.round(current.start.x);
+      const sy = Math.round(current.start.y);
+      const px = Math.round(point.x);
+      const py = Math.round(point.y);
+      const next = snapRect(event.shiftKey ? square(sx, sy, px, py) : normalize(sx, sy, px, py), bounds);
       setCrop(next);
       return;
     }
@@ -666,8 +672,8 @@ export function Annotator(props: Props) {
     }
     if (current.kind === "resize-selection" && current.box && current.handle && props.onSelectionChange) {
       if (stageRef.current) stageRef.current.style.cursor = resizeCursor(current.handle);
-      const next = clampRect(
-        resizeBox(current.box, current.handle, point.x, point.y),
+      const next = snapRect(
+        resizeBox(current.box, current.handle, Math.round(point.x), Math.round(point.y)),
         { x: 0, y: 0, w: props.image.naturalWidth, h: props.image.naturalHeight },
       );
       props.onSelectionChange(next);
@@ -675,17 +681,21 @@ export function Annotator(props: Props) {
     }
     if (current.kind === "new-selection" && props.onSelectionChange) {
       if (Math.hypot(point.x - current.start.x, point.y - current.start.y) * scale() < NEW_SELECTION_SLOP) return;
-      const next = clampRect(
-        event.shiftKey ? square(current.start.x, current.start.y, point.x, point.y) : normalize(current.start.x, current.start.y, point.x, point.y),
+      const sx = Math.round(current.start.x);
+      const sy = Math.round(current.start.y);
+      const px = Math.round(point.x);
+      const py = Math.round(point.y);
+      const next = snapRect(
+        event.shiftKey ? square(sx, sy, px, py) : normalize(sx, sy, px, py),
         { x: 0, y: 0, w: props.image.naturalWidth, h: props.image.naturalHeight },
       );
       props.onSelectionChange(next);
       return;
     }
     if (current.kind === "move-selection" && current.box && props.onSelectionChange) {
-      const dx = point.x - current.start.x;
-      const dy = point.y - current.start.y;
-      const next = clampRect(
+      const dx = Math.round(point.x - current.start.x);
+      const dy = Math.round(point.y - current.start.y);
+      const next = snapRect(
         { ...current.box, x: current.box.x + dx, y: current.box.y + dy },
         { x: 0, y: 0, w: props.image.naturalWidth, h: props.image.naturalHeight },
       );
@@ -1175,9 +1185,9 @@ export function Annotator(props: Props) {
       if (props.editableSelection && props.onSelectionChange) {
         const bounds = { x: 0, y: 0, w: props.image.naturalWidth, h: props.image.naturalHeight };
         if (event.altKey) {
-          props.onSelectionChange(nudgeRectSize(props.selection, dx, dy, bounds));
+          props.onSelectionChange(snapRect(nudgeRectSize(props.selection, dx, dy, bounds), bounds));
         } else {
-          props.onSelectionChange(clampRect({ ...props.selection, x: props.selection.x + dx, y: props.selection.y + dy }, bounds));
+          props.onSelectionChange(snapRect({ ...props.selection, x: props.selection.x + dx, y: props.selection.y + dy }, bounds));
         }
       }
       return;

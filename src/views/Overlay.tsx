@@ -4,7 +4,7 @@ import { aimOverlay, cancelCapture, commitHistory, commitHistoryRaw, copyAnnotat
 import { screenCssSize } from "../editor/draw";
 import { useI18n } from "../i18n";
 import { formatFilename } from "../lib/filename";
-import { clampRect, contains, fromCenter, hexToRgbString, isDragGlitch, normalize, panRect, square, type Rect } from "../lib/selection";
+import { contains, fromCenter, hexToRgbString, isDragGlitch, normalize, panRect, snapRect, square, type Rect } from "../lib/selection";
 import { resolveLiveTargetWindow } from "../lib/pin";
 import type { FrozenCapture, ScreenImage, WindowInfo } from "../types";
 
@@ -405,7 +405,7 @@ export function Overlay() {
       const size = cells * cell;
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, size, size);
-      ctx.drawImage(image, point.x - 7, point.y - 7, cells, cells, 0, 0, size, size);
+      ctx.drawImage(image, Math.round(point.x) - 7, Math.round(point.y) - 7, cells, cells, 0, 0, size, size);
       ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -588,7 +588,7 @@ export function Overlay() {
     const wantDirectCopy = copyMode ? !modifiers?.alt : Boolean(modifiers?.ctrlOrMeta);
     if (moved && region && region.w > 4 && region.h > 4) {
       selectedWinRef.current = null;
-      const next = clampRect(region, { x: 0, y: 0, w: shot.naturalWidth, h: shot.naturalHeight });
+      const next = snapRect(region, { x: 0, y: 0, w: shot.naturalWidth, h: shot.naturalHeight });
       if (wantDirectCopy) void finishCopy(next);
       else setSelection(next);
       return;
@@ -619,8 +619,8 @@ export function Overlay() {
       const raw = toImage(event);
       if (isDragGlitch(raw, { x: current.lx, y: current.ly }, bounds)) return;
       const point = {
-        x: Math.min(bounds.w, Math.max(0, raw.x)),
-        y: Math.min(bounds.h, Math.max(0, raw.y)),
+        x: Math.min(bounds.w, Math.max(0, Math.round(raw.x))),
+        y: Math.min(bounds.h, Math.max(0, Math.round(raw.y))),
       };
       if (Math.hypot(point.x - current.x, point.y - current.y) > 3) current.moved = true;
       current.lx = point.x;
@@ -631,7 +631,7 @@ export function Overlay() {
           const panned = panRect(draftRef.current, point.x - current.lastPan.x, point.y - current.lastPan.y, bounds);
           current.x += panned.actualDx;
           current.y += panned.actualDy;
-          draftRef.current = panned.rect;
+          draftRef.current = snapRect(panned.rect, bounds);
         }
         current.lastPan = point;
       } else {
@@ -639,7 +639,7 @@ export function Overlay() {
         const rect = event.altKey
           ? fromCenter(current.x, current.y, point.x, point.y, event.shiftKey)
           : (event.shiftKey ? square(current.x, current.y, point.x, point.y) : normalize(current.x, current.y, point.x, point.y));
-        draftRef.current = clampRect(rect, bounds);
+        draftRef.current = snapRect(rect, bounds);
       }
       if (raf.current) return;
       raf.current = requestAnimationFrame(() => {
@@ -910,8 +910,8 @@ export function Overlay() {
           aimHere();
           const point = toImage(event);
           const start = {
-            x: Math.min(shot.naturalWidth, Math.max(0, point.x)),
-            y: Math.min(shot.naturalHeight, Math.max(0, point.y)),
+            x: Math.min(shot.naturalWidth, Math.max(0, Math.round(point.x))),
+            y: Math.min(shot.naturalHeight, Math.max(0, Math.round(point.y))),
           };
           trackDrag(start);
           updateDraft(normalize(start.x, start.y, start.x, start.y));
@@ -993,6 +993,12 @@ function Shade({ box }: { box: { left: number; top: number; width: number; heigh
 
 function FrozenShot({ image }: { image: ShotImage }) {
   const host = useRef<HTMLDivElement>(null);
+  const [, setDpr] = useState(() => window.devicePixelRatio);
+  useEffect(() => {
+    const onResize = () => setDpr(window.devicePixelRatio);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const size = screenCssSize(image.naturalWidth, image.naturalHeight, window.devicePixelRatio);
   useLayoutEffect(() => {
     const node = host.current;
